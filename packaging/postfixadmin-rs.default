@@ -1,0 +1,4 @@
+# Environment overrides for PostfixAdmin-RS.
+# Nested TOML keys use double underscores, for example:
+# POSTFIXADMIN_RS__DATABASE__PASSWORD=change-me
+# RUST_LOG=postfixadmin_rs=info,tower_http=info

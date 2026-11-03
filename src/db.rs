@@ -761,7 +761,16 @@ impl Db {
 }
 
 pub fn row_string(row: &AnyRow, name: &str) -> String {
-    row.try_get::<String, _>(name).unwrap_or_default()
+    if let Ok(value) = row.try_get::<String, _>(name) {
+        return value;
+    }
+    // sqlx::Any maps MySQL/MariaDB TEXT/LONGTEXT to its generic Blob kind.
+    // Decode the bytes as UTF-8 as a fallback so PostfixAdmin text columns
+    // (notably alias.goto) do not silently become empty strings.
+    row.try_get::<Vec<u8>, _>(name)
+        .ok()
+        .and_then(|value| String::from_utf8(value).ok())
+        .unwrap_or_default()
 }
 pub fn row_opt_string(row: &AnyRow, name: &str) -> Option<String> {
     row.try_get::<Option<String>, _>(name).unwrap_or_else(|_| {

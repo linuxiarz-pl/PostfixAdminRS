@@ -41,13 +41,9 @@
     if (limitBytes <= 0) return progress(0, 0, { icon: 'archive', label: '∞' });
     return `<span class="metric-inline">${icon('archive')}${limitMb} MB</span>`;
   };
-  const aliasStatusLabels = {
-    undeliverable: 'niedostarczalny', external: 'zewnetrzny', vacation: 'vacation',
-    disabled: 'wylaczony', expired: 'haslo wygaslo', popimap: 'POP/IMAP',
-  };
-  const aliasStatus = values => (values || []).length
-    ? values.map(value => `<span class="badge ${value === 'popimap' ? 'ok' : ''}">${esc(value.startsWith('custom:') ? value.slice(7) : (aliasStatusLabels[value] || value))}</span>`).join(' ')
-    : '—';
+  // The alias list is already split by purpose. Keep Status intentionally
+  // simple and unambiguous instead of exposing delivery diagnostics here.
+  const aliasStatus = () => '<span class="badge">Alias</span>';
 
   function bind(rows, handlers, scope = document) {
     rows.forEach((row, index) => {
@@ -163,6 +159,22 @@
     });
   }
 
+  function aliasDestinations(row) {
+    if (Array.isArray(row?.goto)) return row.goto.filter(Boolean);
+    if (typeof row?.goto === 'string') return row.goto.split(',').map(value => value.trim()).filter(Boolean);
+    return [];
+  }
+
+  function aliasDisplayAddress(value) {
+    const address = String(value || '');
+    return address.startsWith('@') ? `*${address}` : address;
+  }
+
+  function aliasTargetsCell(row) {
+    const targets = aliasDestinations(row);
+    return targets.length ? targets.map(esc).join('<br>') : '<span class="muted">—</span>';
+  }
+
   async function domainWorkspace() {
     const domain = S.cache.domainWorkspace;
     if (!domain) { await window.UI.go('domains'); return; }
@@ -173,8 +185,20 @@
     const row = domainsRows.find(item => item.domain === domain);
     if (!row) throw new Error('Domain not found');
     const mailboxes = mailboxRows;
-    const aliases = aliasRows;
+    const aliases = aliasRows.filter(item => !item.is_mailbox);
+    const indexedAliases = aliases.map((item, index) => ({ item, index }));
+    const regularAliases = indexedAliases.filter(({ item }) => !item.technical);
+    const technicalAliases = indexedAliases.filter(({ item }) => item.technical);
     const aliasDomains = aliasDomainRows.filter(item => item.alias_domain === domain || item.target_domain === domain);
+    const workspaceAliasTable = entries => table(
+      ['Adres', 'Cel', 'Opis', 'Status', 'Aktywny', ''],
+      entries.map(({ item, index }) => {
+        const canEditTechnical = !item.technical || S.me.role === 'global_admin' || S.features.special_alias_control;
+        const editAction = canEditTechnical ? action('Edytuj') : '';
+        const deleteAction = S.me.kind === 'admin' && canEditTechnical ? action('Usuń', true) : '';
+        return `<tr data-ws-alias="${index}"><td class="mono">${esc(aliasDisplayAddress(item.address))}</td><td>${aliasTargetsCell(item)}</td><td>${esc(item.description)}</td><td>${aliasStatus(item.status)}</td><td>${yes(item.active)}</td><td class="actions-cell">${editAction}${deleteAction}</td></tr>`;
+      })
+    );
     const back = `<button id="domainBack" class="btn">${icon('arrow-left')}Domeny</button>`;
     const actions = `${back}${S.me.kind === 'admin' ? `<button id="domainAddMailbox" class="btn primary">${icon('plus')}Nowa skrzynka</button><button id="domainAddAlias" class="btn">${icon('forward')}Nowy alias</button>` : ''}${S.me.role === 'global_admin' ? `<button id="domainEdit" class="btn">${icon('square-pen')}Edytuj domenę</button>` : ''}`;
     const quotaKnown = mailboxes.filter(item => item.used_quota_bytes != null);
@@ -189,7 +213,8 @@
       </div><div class="spacer"></div>
       <div class="workspace-grid">
         <section><div class="section-title">Skrzynki</div>${table(['Adres', 'Nazwa', 'Quota', 'SMTP', 'Vacation', ''], mailboxes.map((item, index) => `<tr data-ws-mailbox="${index}"><td class="mono">${esc(item.username)}</td><td>${esc(item.name)}</td><td>${mailboxQuota(item, row.maxquota)}</td><td>${item.smtp_active == null ? '—' : yes(item.smtp_active)}</td><td>${yes(item.vacation_active)}</td><td class="actions-cell">${action('Edytuj')}${action('Usuń', true)}</td></tr>`))}</section>
-        <section><div class="section-title">Aliasy</div>${table(['Adres', 'Cel', 'Status', ''], aliases.map((item, index) => `<tr data-ws-alias="${index}"><td class="mono">${esc(item.address)}</td><td>${item.goto.map(esc).join('<br>')}</td><td>${aliasStatus(item.status)}</td><td class="actions-cell">${action('Edytuj')}${!item.is_mailbox ? action('Usuń', true) : ''}</td></tr>`))}</section>
+        <section><div class="section-title">Aliasy użytkowników</div>${workspaceAliasTable(regularAliases)}</section>
+        ${technicalAliases.length ? `<section><div class="section-title">Aliasy techniczne</div>${workspaceAliasTable(technicalAliases)}</section>` : ''}
       </div>
       ${aliasDomains.length ? `<div class="section-title">Aliasy domen</div>${table(['Alias domeny', 'Domena docelowa', 'Opis', 'Aktywny'], aliasDomains.map(item => `<tr><td class="mono">${esc(item.alias_domain)}</td><td class="mono">${esc(item.target_domain)}</td><td>${esc(item.description)}</td><td>${yes(item.active)}</td></tr>`))}` : ''}`;
     document.querySelector('#domainBack').onclick = () => window.UI.go('domains');
@@ -209,7 +234,7 @@
       const scope = `[data-ws-alias="${index}"]`;
       document.querySelector(`${scope} [data-act="Edytuj"]`)?.addEventListener('click', () => aliasForm(item, domain));
       document.querySelector(`${scope} [data-act="Usuń"]`)?.addEventListener('click', async () => {
-        if (!await confirmModal('Usuń alias', `Usunąć alias ${item.address}?`)) return;
+        if (!await confirmModal('Usuń alias', `Usunąć alias ${aliasDisplayAddress(item.address)}?`)) return;
         await api(`/aliases/${enc(item.address)}`, { method: 'DELETE' });
         domainWorkspace();
       });
@@ -379,7 +404,7 @@ ${data.password}` } };
         const canEditTechnical = !row.technical || S.me.role === 'global_admin' || S.features.special_alias_control;
         const editAction = canEditTechnical ? action('Edytuj') : '';
         const deleteAction = !row.is_mailbox && S.me.kind === 'admin' && canEditTechnical ? action('Usuń', true) : '';
-        return `<tr data-row="${index}"><td class="mono">${esc(row.address)}</td><td>${row.goto.map(esc).join('<br>')}</td><td>${esc(row.description)}</td><td>${aliasStatus(row.status)}</td><td>${yes(row.is_mailbox)}</td><td>${yes(row.active)}</td><td class="actions-cell">${editAction}${deleteAction}</td></tr>`;
+        return `<tr data-row="${index}"><td class="mono">${esc(aliasDisplayAddress(row.address))}</td><td>${aliasTargetsCell(row)}</td><td>${esc(row.description)}</td><td>${aliasStatus(row.status)}</td><td>${yes(row.is_mailbox)}</td><td>${yes(row.active)}</td><td class="actions-cell">${editAction}${deleteAction}</td></tr>`;
       })
     );
     let aliasSections;
@@ -414,7 +439,7 @@ ${data.password}` } };
     bind(filteredAliases, {
       Edytuj: row => aliasForm(row),
       Usuń: async row => {
-        if (await confirmModal('Usuń alias', `Usunąć alias ${row.address}?`)) {
+        if (await confirmModal('Usuń alias', `Usunąć alias ${aliasDisplayAddress(row.address)}?`)) {
           await api(`/aliases/${enc(row.address)}`, { method: 'DELETE' });
           showToast('Alias usunięty');
           aliases();
@@ -437,10 +462,11 @@ ${data.password}` } };
   async function aliasForm(row = {}, domainOverride = '') {
     const domain = row.domain || domainOverride || S.cache.aliasDomain || (S.me.domains || []).find(item => item !== 'ALL') || '';
     const userEdit = S.me.kind === 'user' && Boolean(row.address);
-    const localPart = row.address ? row.address.split('@')[0] : '';
+    const localPart = row.address ? (row.address.startsWith('@') ? '*' : row.address.split('@')[0]) : '';
     const selfTarget = row.address || '';
-    const visibleTargets = (row.goto || []).filter(value => !selfTarget || value.toLowerCase() !== selfTarget.toLowerCase());
-    const keepsLocalDelivery = Boolean(row.is_mailbox && (row.goto || []).some(value => value.toLowerCase() === selfTarget.toLowerCase()));
+    const rowTargets = aliasDestinations(row);
+    const visibleTargets = rowTargets.filter(value => !selfTarget || value.toLowerCase() !== selfTarget.toLowerCase());
+    const keepsLocalDelivery = Boolean(row.is_mailbox && rowTargets.some(value => value.toLowerCase() === selfTarget.toLowerCase()));
     let defaultGoto = '';
     if (!row.address && S.me.kind === 'admin') {
       try {
@@ -454,7 +480,7 @@ ${data.password}` } };
       ...(row.is_mailbox ? [{ name: 'store_and_forward', label: 'Store & forward', type: 'checkbox', help: 'Jeśli adres jest skrzynką, zachowaj lokalne dostarczanie' }] : []),
       { name: 'active', label: 'Aktywny', type: 'checkbox', help: 'Alias aktywny' },
     ] : [
-      { name: 'local_part', label: 'Adres aliasu', required: true, readonly: !!row.address, help: domain ? `Wpisz tylko nazwę przed @${domain}` : 'Wpisz tylko część przed znakiem @' },
+      { name: 'local_part', label: 'Adres aliasu', required: true, readonly: !!row.address, help: domain ? `Wpisz nazwę przed @${domain} albo * dla catch-all` : 'Wpisz część przed @ albo * dla catch-all' },
       { name: 'domain', label: 'Domena', required: true, readonly: true },
       { name: 'goto', label: 'Cele (jeden na linię)', type: 'textarea', wide: true },
       { name: 'description', label: 'Opis', wide: true },

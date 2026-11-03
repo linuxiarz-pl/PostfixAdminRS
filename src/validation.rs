@@ -71,6 +71,19 @@ pub fn email(value: &str) -> AppResult<String> {
     Ok(format!("{local}@{host}"))
 }
 
+/// Validate an alias source address. Catch-all aliases use PostfixAdmin's
+/// canonical database form `@domain`; the UI may also submit `*@domain`.
+pub fn alias_address(value: &str) -> AppResult<String> {
+    let value = value.trim();
+    if let Some(host) = value.strip_prefix("*@").or_else(|| value.strip_prefix('@')) {
+        if host.is_empty() || host.contains('@') {
+            return Err(AppError::bad_request("Invalid catch-all alias address"));
+        }
+        return Ok(format!("@{}", domain(host)?));
+    }
+    email(value)
+}
+
 pub async fn resolvable_email(config: &AppConfig, value: &str) -> AppResult<String> {
     let email = email(value)?;
     let (_, host) = email.rsplit_once('@').expect("validated email has domain");

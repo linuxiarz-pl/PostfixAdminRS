@@ -1,7 +1,7 @@
-# PostfixAdmin 4.0.1 -> PostfixAdmin-RS 0.0.2 parity audit
+# PostfixAdmin 4.0.1 -> PostfixAdmin-RS 0.0.3 parity audit
 
 Audit basis: the supplied `postfixadmin-master` source identifies itself as PostfixAdmin **4.0.1** in `config.inc.php`.
-The goal of 0.0.2 is runtime replacement for normal mail administration, not binary/API compatibility with PHP.
+The goal of 0.0.3 is runtime replacement for normal mail administration, not binary/API compatibility with PHP.
 
 ## Runtime features already ported
 
@@ -35,7 +35,7 @@ The goal of 0.0.2 is runtime replacement for normal mail administration, not bin
 
 ## Not yet 1:1 with PHP PostfixAdmin
 
-These are real parity gaps; 0.0.2 must not be described as 100% complete while they remain.
+These are real parity gaps; 0.0.3 must not be described as 100% complete while they remain.
 
 | Area | Gap / intended Rust replacement |
 |---|---|

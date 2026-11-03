@@ -42,7 +42,7 @@ pub async fn list(
         "is_mailbox",
     );
     let mut sql = format!(
-        "SELECT a.address,a.goto,a.domain,{active},{description},\
+        "SELECT a.address,a.goto AS goto_value,a.domain,{active},{description},\
          {is_mailbox} \
          FROM {alias} a LEFT JOIN {mailbox} m ON m.username=a.address WHERE 1=1"
     );
@@ -85,7 +85,7 @@ pub async fn list(
     let mut result = Vec::with_capacity(rows.len());
     for row in &rows {
         let address = row_string(row, "address");
-        let raw_gotos = split_goto(&row_string(row, "goto"));
+        let raw_gotos = split_goto(&row_string(row, "goto_value"));
         let internal_vacation = vacation_destination(&state, &address);
         let gotos: Vec<String> = raw_gotos
             .into_iter()
@@ -129,8 +129,10 @@ pub async fn create(
 
     let local = match input.address.as_deref() {
         Some(address) => {
-            let email = validation::resolvable_email(&state.config, address).await?;
-            let (local, address_domain) = email.rsplit_once('@').expect("validated email");
+            let alias_address = validation::alias_address(address)?;
+            let (local, address_domain) = alias_address
+                .rsplit_once('@')
+                .expect("validated alias address");
             if address_domain != domain {
                 return Err(AppError::bad_request(
                     "Address domain does not match domain",
@@ -138,14 +140,26 @@ pub async fn create(
             }
             local.to_string()
         }
-        None => validation::local_part(
-            input
+        None => {
+            let raw = input
                 .local_part
                 .as_deref()
-                .ok_or_else(|| AppError::bad_request("local_part or address is required"))?,
-        )?,
+                .ok_or_else(|| AppError::bad_request("local_part or address is required"))?
+                .trim();
+            if raw == "*" {
+                String::new()
+            } else {
+                validation::local_part(raw)?
+            }
+        }
     };
-    let address = format!("{local}@{domain}");
+    // PostfixAdmin stores a catch-all entered as `*` in canonical Postfix form
+    // `@domain`, not `*@domain`. Keep the database representation compatible.
+    let address = if local.is_empty() {
+        format!("@{domain}")
+    } else {
+        format!("{local}@{domain}")
+    };
     protect_special_alias(&state, &session, &local)?;
     enforce_alias_limit(&state, &domain).await?;
 
@@ -213,7 +227,7 @@ pub async fn update(
     Json(input): Json<AliasInput>,
 ) -> AppResult<Json<serde_json::Value>> {
     let session = routes::mutation_session(&state, &jar, &headers)?;
-    let address = validation::email(&path_address)?;
+    let address = validation::alias_address(&path_address)?;
     let (_, domain) = address.rsplit_once('@').expect("validated email");
     if session.kind == AccountKind::User {
         if !state.config.features.edit_alias || !address.eq_ignore_ascii_case(&session.username) {
@@ -237,7 +251,7 @@ pub async fn update(
         return Err(AppError::not_found("Alias not found"));
     }
     if let Some(new_address) = input.address.as_deref()
-        && validation::email(new_address)? != address
+        && validation::alias_address(new_address)? != address
     {
         return Err(AppError::bad_request("Renaming aliases is not supported"));
     }
@@ -282,7 +296,7 @@ pub async fn remove(
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
     let session = routes::mutation_session(&state, &jar, &headers)?;
-    let address = validation::email(&path_address)?;
+    let address = validation::alias_address(&path_address)?;
     let (local, domain) = address.rsplit_once('@').expect("validated email");
     if session.kind == AccountKind::User {
         return Err(AppError::forbidden(
@@ -757,12 +771,26 @@ async fn build_goto(state: &AppState, address: &str, input: &AliasInput) -> AppR
     let mut output = Vec::new();
     let internal_vacation = vacation_destination(state, address);
     for raw in &input.goto {
-        let value = validation::alias_destination_checked(
-            &state.config,
-            raw,
-            state.config.security.allow_unsafe_alias_destinations,
-        )
-        .await?;
+        let raw = raw.trim();
+        // PostfixAdmin also permits a catch-all to forward the whole domain to
+        // another domain using `@target.example`. Keep that compatibility only
+        // for catch-all source aliases; regular aliases still require a normal
+        // address or another explicitly allowed destination.
+        let value = if address.starts_with('@') && raw.starts_with('@') {
+            let target_domain = validation::resolvable_domain(
+                &state.config,
+                raw.trim_start_matches('@'),
+            )
+            .await?;
+            format!("@{target_domain}")
+        } else {
+            validation::alias_destination_checked(
+                &state.config,
+                raw,
+                state.config.security.allow_unsafe_alias_destinations,
+            )
+            .await?
+        };
         // The vacation transport is an internal PostfixAdmin detail. Never let
         // alias editing expose, duplicate or remove it directly.
         if value.eq_ignore_ascii_case(&internal_vacation) {

@@ -173,7 +173,7 @@
         </div>
       </header>
       <div class="body">
-        <aside class="sidebar"><nav class="nav" id="nav"></nav><div class="sidebar-foot">Rust ${esc(window.PA_RS?.version || '')}</div></aside>
+        <aside class="sidebar"><nav class="nav" id="nav"></nav></aside>
         <main class="content" id="content"></main>
       </div>
     </div>`;
@@ -319,6 +319,7 @@
       } else {
         label.append(element);
       }
+      if (field.help) label.append(h('small', { class: 'field-help' }, field.help));
       body.append(label);
     }
 

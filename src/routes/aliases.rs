@@ -85,8 +85,22 @@ pub async fn list(
     let mut result = Vec::with_capacity(rows.len());
     for row in &rows {
         let address = row_string(row, "address");
-        let gotos = split_goto(&row_string(row, "goto"));
+        let raw_gotos = split_goto(&row_string(row, "goto"));
+        let internal_vacation = vacation_destination(&state, &address);
+        let gotos: Vec<String> = raw_gotos
+            .into_iter()
+            .filter(|value| !value.eq_ignore_ascii_case(&internal_vacation))
+            .collect();
+        // The PostfixAdmin vacation transport is implementation detail, not a
+        // user-visible alias destination and must not affect delivery status.
         let status = alias_status(&state, &session, &address, &gotos).await?;
+        let local = address.split('@').next().unwrap_or("");
+        let technical = state
+            .config
+            .defaults
+            .default_aliases
+            .keys()
+            .any(|name| name.eq_ignore_ascii_case(local));
         result.push(AliasSummary {
             address,
             goto: gotos,
@@ -94,6 +108,7 @@ pub async fn list(
             description: row_string(row, "description"),
             active: row_bool(row, "active"),
             is_mailbox: row_bool(row, "is_mailbox"),
+            technical,
             status,
         });
     }
@@ -229,7 +244,10 @@ pub async fn update(
 
     let goto = build_goto(&state, &address, &input).await?;
     let has_description = state.db.has_column(Table::Alias, "description").await?;
-    let sql = if has_description {
+    // Mailbox users may only change forwarding, store-and-forward and active state.
+    // Preserve description even if a crafted request tries to modify it.
+    let can_edit_description = has_description && session.kind != AccountKind::User;
+    let sql = if can_edit_description {
         state.db.q(&format!(
             "UPDATE {table} SET goto=?,description=?,active=?,modified=CURRENT_TIMESTAMP WHERE address=?"
         ))
@@ -239,7 +257,7 @@ pub async fn update(
         ))
     };
     let mut query = sqlx::query(&sql).bind(goto.join(","));
-    if has_description {
+    if can_edit_description {
         query = query.bind(&input.description);
     }
     query = query.bind(input.active).bind(&address);
@@ -727,8 +745,17 @@ fn split_goto(value: &str) -> Vec<String> {
         .collect()
 }
 
+fn vacation_destination(state: &AppState, address: &str) -> String {
+    format!(
+        "{}@{}",
+        address.replace('@', "#"),
+        state.config.defaults.vacation_domain
+    )
+}
+
 async fn build_goto(state: &AppState, address: &str, input: &AliasInput) -> AppResult<Vec<String>> {
     let mut output = Vec::new();
+    let internal_vacation = vacation_destination(state, address);
     for raw in &input.goto {
         let value = validation::alias_destination_checked(
             &state.config,
@@ -736,6 +763,11 @@ async fn build_goto(state: &AppState, address: &str, input: &AliasInput) -> AppR
             state.config.security.allow_unsafe_alias_destinations,
         )
         .await?;
+        // The vacation transport is an internal PostfixAdmin detail. Never let
+        // alias editing expose, duplicate or remove it directly.
+        if value.eq_ignore_ascii_case(&internal_vacation) {
+            continue;
+        }
         if state.config.features.emailcheck_localaliasonly
             && let Some((_, domain)) = value.rsplit_once('@')
         {
@@ -779,6 +811,25 @@ async fn build_goto(state: &AppState, address: &str, input: &AliasInput) -> AppR
         return Err(AppError::bad_request(
             "At least one destination is required",
         ));
+    }
+
+    if state.config.features.vacation && state.db.has_table(Table::Vacation).await {
+        let vacation = state.db.table(Table::Vacation);
+        let sql = state.db.q(&format!(
+            "SELECT 1 FROM {vacation} WHERE email=? AND active=? LIMIT 1"
+        ));
+        if sqlx::query(&sql)
+            .bind(address)
+            .bind(true)
+            .fetch_optional(state.db.pool())
+            .await?
+            .is_some()
+            && !output
+                .iter()
+                .any(|value| value.eq_ignore_ascii_case(&internal_vacation))
+        {
+            output.push(internal_vacation);
+        }
     }
     Ok(output)
 }

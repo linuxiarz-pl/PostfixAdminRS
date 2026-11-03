@@ -116,6 +116,7 @@ pub struct AliasSummary {
     pub description: String,
     pub active: bool,
     pub is_mailbox: bool,
+    pub technical: bool,
     pub status: Vec<String>,
 }
 

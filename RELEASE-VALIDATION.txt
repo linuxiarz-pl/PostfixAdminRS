@@ -1,4 +1,4 @@
-PostfixAdmin-RS 0.0.1-dev
+PostfixAdmin-RS 0.0.2
 
 Validated in the current workspace:
 - TOML parsing: PASS
@@ -67,3 +67,11 @@ Current mailbox-user iteration:
 - dev ManageSieve SSH tunnel defaults to READ-ONLY and has separate write opt-in: PASS (shell/static)
 - quota progress uses CSP-safe native <progress>, no inline style mutations: PASS (static)
 - Rust 1.99.1 compiler gate: NOT RUN; toolchain absent and download attempt failed because the execution environment cannot resolve external hosts.
+
+0.0.2 requested-change static checks:
+- mailbox/alias local-part-only create UX with read-only selected domain: PASS (static)
+- admin Vacation mailbox picker/editor: PASS (JS syntax/static)
+- Vacation alias transport synchronization: PASS (source review + unit-test markers; Rust test gate not runnable here)
+- mailbox-user alias field restriction in UI and backend: PASS (static)
+- technical alias separation: PASS (static)
+- Rspamd contextual filesystem errors + packaged permission helper: PASS (static + helper smoke test with isolated paths)

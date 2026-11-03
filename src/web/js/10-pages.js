@@ -307,9 +307,10 @@
 
   function mailboxForm(row = {}, domainOverride = '') {
     const domain = row.domain || domainOverride || S.cache.mailboxDomain || (S.me.domains || []).find(item => item !== 'ALL') || '';
+    const localPart = row.local_part || (row.username ? row.username.split('@')[0] : '');
     const fields = [
-      { name: 'username', label: 'Adres e-mail', required: true, readonly: !!row.username },
-      { name: 'domain', label: 'Domena', required: true, readonly: !!row.username },
+      { name: 'local_part', label: 'Adres e-mail', required: true, readonly: !!row.username, help: domain ? `Wpisz tylko nazwę przed @${domain}` : 'Wpisz tylko część przed znakiem @' },
+      { name: 'domain', label: 'Domena', required: true, readonly: true },
       ...(S.features.edit_mailbox_name ? [{ name: 'name', label: 'Nazwa wyświetlana' }] : []),
       { name: 'password', label: row.username ? 'Nowe hasło (puste = bez zmian)' : 'Hasło', type: 'password', autocomplete: 'new-password', required: !row.username, generate: !!S.features.generate_password },
       { name: 'quota', label: 'Quota [MB]', type: 'number', min: 0 },
@@ -320,13 +321,16 @@
       { name: 'send_welcome', label: 'Wiadomość powitalna', type: 'checkbox', help: 'Wyślij po utworzeniu' },
     ];
     formModal(row.username ? 'Edytuj skrzynkę' : 'Nowa skrzynka', fields, {
-      username: row.username || '', domain, name: row.name || '', password: '',
+      local_part: localPart, domain, name: row.name || '', password: '',
       quota: row.quota ? mbFromBytes(row.quota) : 10,
       phone: row.phone || '', email_other: row.email_other || '', active: row.username ? row.active : true,
       smtp_active: row.smtp_active ?? true, send_welcome: false,
     }, async data => {
       const body = {
-        username: data.username, domain: data.domain, name: S.features.edit_mailbox_name ? data.name : (row.name || ''), password: data.password || null,
+        username: row.username || null,
+        local_part: row.username ? null : data.local_part,
+        domain: data.domain,
+        name: S.features.edit_mailbox_name ? data.name : (row.name || ''), password: data.password || null,
         quota: number(data.quota), phone: data.phone, email_other: data.email_other,
         active: data.active, smtp_active: data.smtp_active, send_welcome: data.send_welcome,
       };
@@ -334,7 +338,8 @@
         method: row.username ? 'PUT' : 'POST', body: JSON.stringify(body),
       });
       if (!row.username && S.features.show_password && data.password) {
-        return { reveal: { title: 'Hasło nowej skrzynki', text: `${data.username}\n${data.password}` } };
+        return { reveal: { title: 'Hasło nowej skrzynki', text: `${data.local_part}@${data.domain}
+${data.password}` } };
       }
       return { message: row.username ? 'Skrzynka zapisana' : 'Skrzynka utworzona' };
     });
@@ -367,14 +372,29 @@
     const inactiveAction = S.me.kind === 'admin' && hasInactive ? `<button id="deleteInactive" class="btn danger">${icon('trash')}Usuń nieaktywne</button>` : '';
     const add = S.me.kind === 'admin' ? `<button id="addAlias" class="btn primary">${icon('plus')}Nowy alias</button>${S.features.alias_domain ? `<button id="addAliasDomain" class="btn">${icon('folder-plus')}Alias domeny</button>` : ''}${inactiveAction}` : '';
     const tools = S.me.kind === 'user' ? readonlyDomain(selected) : (domains.length > 1 ? domainPicker('aliasDomainSelect', domains, selected) : readonlyDomain(selected));
-    const aliasTable = table(
+    const indexedAliases = filteredAliases.map((row, index) => ({ row, index }));
+    const aliasTableFor = entries => table(
       ['Adres', 'Cel', 'Opis', 'Status', 'Mailbox', 'Aktywny', ''],
-      filteredAliases.map((row, index) => `<tr data-row="${index}"><td class="mono">${esc(row.address)}</td><td>${row.goto.map(esc).join('<br>')}</td><td>${esc(row.description)}</td><td>${aliasStatus(row.status)}</td><td>${yes(row.is_mailbox)}</td><td>${yes(row.active)}</td><td class="actions-cell">${action('Edytuj')}${!row.is_mailbox && S.me.kind === 'admin' ? action('Usuń', true) : ''}</td></tr>`)
+      entries.map(({ row, index }) => {
+        const canEditTechnical = !row.technical || S.me.role === 'global_admin' || S.features.special_alias_control;
+        const editAction = canEditTechnical ? action('Edytuj') : '';
+        const deleteAction = !row.is_mailbox && S.me.kind === 'admin' && canEditTechnical ? action('Usuń', true) : '';
+        return `<tr data-row="${index}"><td class="mono">${esc(row.address)}</td><td>${row.goto.map(esc).join('<br>')}</td><td>${esc(row.description)}</td><td>${aliasStatus(row.status)}</td><td>${yes(row.is_mailbox)}</td><td>${yes(row.active)}</td><td class="actions-cell">${editAction}${deleteAction}</td></tr>`;
+      })
     );
+    let aliasSections;
+    if (S.me.kind === 'admin') {
+      const technical = indexedAliases.filter(item => item.row.technical);
+      const regular = indexedAliases.filter(item => !item.row.technical);
+      aliasSections = `<div class="alias-section"><div class="section-title">Aliasy użytkowników</div>${aliasTableFor(regular)}</div>` +
+        (technical.length ? `<div class="alias-section"><div class="section-title">Aliasy techniczne</div>${aliasTableFor(technical)}</div>` : '');
+    } else {
+      aliasSections = `<div class="section-title">${esc(selected || t('Aliasy'))}</div>${aliasTableFor(indexedAliases)}`;
+    }
     const domainTable = filteredAliasDomains.length || (S.me.kind === 'admin' && S.features.alias_domain)
       ? `<div class="section-title">Aliasy domen</div>${table(['Alias domeny', 'Domena docelowa', 'Opis', 'Aktywny', ''], filteredAliasDomains.map((row, index) => `<tr data-ad-row="${index}"><td class="mono">${esc(row.alias_domain)}</td><td class="mono">${esc(row.target_domain)}</td><td>${esc(row.description)}</td><td>${yes(row.active)}</td><td class="actions-cell">${action('Edytuj AD')}${action('Usuń AD', true)}</td></tr>`))}`
       : '';
-    content().innerHTML = pageHead('Aliasy', 'Przekierowania, self-aliasy skrzynek i alias-domains', add) + `<div class="list-toolbar">${tools}<div class="list-summary"><span>${icon('forward')} ${filteredAliases.length}</span><span>${icon('folder-plus')} ${filteredAliasDomains.length}</span></div></div><div class="section-title">${esc(selected || t('Aliasy'))}</div>` + aliasTable + domainTable;
+    content().innerHTML = pageHead('Aliasy', 'Przekierowania, self-aliasy skrzynek i alias-domains', add) + `<div class="list-toolbar">${tools}<div class="list-summary"><span>${icon('forward')} ${filteredAliases.length}</span><span>${icon('folder-plus')} ${filteredAliasDomains.length}</span></div></div>` + aliasSections + domainTable;
     document.querySelector('#aliasDomainSelect')?.addEventListener('change', async event => {
       event.target.disabled = true;
       S.cache.aliasDomain = event.target.value;
@@ -416,6 +436,11 @@
 
   async function aliasForm(row = {}, domainOverride = '') {
     const domain = row.domain || domainOverride || S.cache.aliasDomain || (S.me.domains || []).find(item => item !== 'ALL') || '';
+    const userEdit = S.me.kind === 'user' && Boolean(row.address);
+    const localPart = row.address ? row.address.split('@')[0] : '';
+    const selfTarget = row.address || '';
+    const visibleTargets = (row.goto || []).filter(value => !selfTarget || value.toLowerCase() !== selfTarget.toLowerCase());
+    const keepsLocalDelivery = Boolean(row.is_mailbox && (row.goto || []).some(value => value.toLowerCase() === selfTarget.toLowerCase()));
     let defaultGoto = '';
     if (!row.address && S.me.kind === 'admin') {
       try {
@@ -423,22 +448,39 @@
         defaultGoto = preferences.find(pref => pref.key === 'alias_goto_default')?.value || '';
       } catch {}
     }
-    const fields = [
-      { name: 'address', label: 'Adres aliasu', required: true, readonly: S.me.kind === 'user' || !!row.address },
-      { name: 'domain', label: 'Domena', required: true, readonly: S.me.kind === 'user' || !!row.address },
-      { name: 'goto', label: 'Cele (jeden na linię)', type: 'textarea', wide: true, required: true },
+
+    const fields = userEdit ? [
+      { name: 'goto', label: 'Cele (jeden na linię)', type: 'textarea', wide: true, help: 'Podaj wyłącznie adresy docelowe przekierowania.' },
+      ...(row.is_mailbox ? [{ name: 'store_and_forward', label: 'Store & forward', type: 'checkbox', help: 'Jeśli adres jest skrzynką, zachowaj lokalne dostarczanie' }] : []),
+      { name: 'active', label: 'Aktywny', type: 'checkbox', help: 'Alias aktywny' },
+    ] : [
+      { name: 'local_part', label: 'Adres aliasu', required: true, readonly: !!row.address, help: domain ? `Wpisz tylko nazwę przed @${domain}` : 'Wpisz tylko część przed znakiem @' },
+      { name: 'domain', label: 'Domena', required: true, readonly: true },
+      { name: 'goto', label: 'Cele (jeden na linię)', type: 'textarea', wide: true },
       { name: 'description', label: 'Opis', wide: true },
-      { name: 'store_and_forward', label: 'Store & forward', type: 'checkbox', help: 'Jeśli adres jest skrzynką, zachowaj lokalne dostarczanie' },
+      ...(row.is_mailbox ? [{ name: 'store_and_forward', label: 'Store & forward', type: 'checkbox', help: 'Jeśli adres jest skrzynką, zachowaj lokalne dostarczanie' }] : []),
       ...(!row.address ? [{ name: 'save_goto_default', label: 'Zapamiętaj cele', type: 'checkbox', help: 'Zapisz jako domyślny cel nowych aliasów dla tego administratora' }] : []),
       { name: 'active', label: 'Aktywny', type: 'checkbox', help: 'Alias aktywny' },
     ];
+
     formModal(row.address ? 'Edytuj alias' : 'Nowy alias', fields, {
-      address: row.address || '', domain, goto: row.address ? (row.goto || []).join('\n') : defaultGoto, description: row.description || '',
-      store_and_forward: row.is_mailbox, save_goto_default: false, active: row.address ? row.active : true,
+      local_part: localPart,
+      domain,
+      goto: row.address ? visibleTargets.join('\n') : defaultGoto,
+      description: row.description || '',
+      store_and_forward: keepsLocalDelivery,
+      save_goto_default: false,
+      active: row.address ? row.active : true,
     }, async data => {
       const body = {
-        address: data.address, domain: data.domain, goto: splitList(data.goto), description: data.description,
-        store_and_forward: data.store_and_forward, save_goto_default: !!data.save_goto_default, active: data.active,
+        address: row.address || null,
+        local_part: row.address ? null : data.local_part,
+        domain,
+        goto: splitList(data.goto),
+        description: userEdit ? (row.description || '') : data.description,
+        store_and_forward: row.is_mailbox ? Boolean(data.store_and_forward) : false,
+        save_goto_default: userEdit ? false : !!data.save_goto_default,
+        active: data.active,
       };
       await api(row.address ? `/aliases/${enc(row.address)}` : '/aliases', {
         method: row.address ? 'PUT' : 'POST', body: JSON.stringify(body),
@@ -561,92 +603,145 @@
     });
   }
 
-  async function vacation() {
-    if (S.me.kind === 'user') {
-      const mailbox = S.me.username;
-      const existing = await api(`/vacation/${enc(mailbox)}`);
-      const row = existing || {
-        email: mailbox, subject: 'Out of office', body: '', interval_time: 0,
-        active_from: new Date().toISOString().slice(0, 10),
-        active_until: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10), active: true,
-      };
-      content().innerHTML = pageHead('Vacation', 'Automatyczna odpowiedź dla Twojej skrzynki') +
-        `<div class="panel panel-pad vacation-user-panel">
-          <form id="vacationUserForm" class="stack-form">
-            <div class="form-grid">
-              <label class="field wide"><span>Temat</span><input name="subject" required value="${esc(row.subject)}"></label>
-              <label class="field wide"><span>Treść</span><textarea name="body" required>${esc(row.body)}</textarea></label>
-              <label class="field"><span>Od</span><input name="active_from" type="date" required value="${esc(row.active_from)}"></label>
-              <label class="field"><span>Do</span><input name="active_until" type="date" required value="${esc(row.active_until)}"></label>
-              <label class="field"><span>Interwał odpowiedzi [s]</span><input name="interval_time" type="number" min="0" value="${number(row.interval_time)}"></label>
-              <label class="field checkbox-row"><input name="active" type="checkbox" ${row.active ? 'checked' : ''}><span>Autoresponder aktywny</span></label>
-            </div>
-            <div class="panel-actions"><button class="btn primary" type="submit">${icon('check-circle')}Zapisz Vacation</button>${existing ? `<button id="removeUserVacation" class="btn danger" type="button">${icon('trash')}Wyłącz/usuń</button>` : ''}</div>
-          </form>
-        </div>`;
-      document.querySelector('#vacationUserForm').onsubmit = async event => {
-        event.preventDefault();
-        const form = new FormData(event.target);
-        const submit = event.submitter || event.target.querySelector('button[type="submit"]');
-        if (submit) submit.disabled = true;
-        try {
-          await api(`/vacation/${enc(mailbox)}`, { method: 'PUT', body: JSON.stringify({
-            email: mailbox,
-            subject: form.get('subject'), body: form.get('body'),
-            active_from: form.get('active_from'), active_until: form.get('active_until'),
-            interval_time: number(form.get('interval_time')), active: form.get('active') === 'on',
-          }) });
-          showToast('Vacation zapisany');
-          await vacation();
-        } catch (error) { if (submit) submit.disabled = false; showToast(error.message, true); }
-      };
-      document.querySelector('#removeUserVacation')?.addEventListener('click', async () => {
-        if (!await confirmModal('Usuń vacation', `Wyłączyć i usunąć autoresponder dla ${mailbox}?`)) return;
-        await api(`/vacation/${enc(mailbox)}`, { method: 'DELETE' });
-        showToast('Vacation usunięty');
-        vacation();
-      });
-      return;
-    }
-
-    const mailbox = await promptModal('Vacation', 'Skrzynka dla autorespondera', (S.me.domains || []).find(item => item !== 'ALL') ? `@${(S.me.domains || []).find(item => item !== 'ALL')}` : '', { help: 'Podaj pełny adres skrzynki, np. user@example.org.' });
-    if (!mailbox) {
-      content().innerHTML = pageHead('Vacation', 'Autoresponder') + '<div class="empty">Wybierz skrzynkę ponownie z menu.</div>';
-      return;
-    }
-    let row = await api(`/vacation/${enc(mailbox)}`);
-    row = row || {
-      email: mailbox, subject: 'Out of office', body: '', interval_time: 0,
-      active_from: new Date().toISOString().slice(0, 10),
-      active_until: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10), active: true,
-    };
-    content().innerHTML = pageHead('Vacation', mailbox, `<button id="editVac" class="btn primary">Edytuj</button>${row.email ? '<button id="delVac" class="btn danger">Wyłącz/usuń</button>' : ''}`) +
-      `<div class="panel panel-pad"><h3>${esc(row.subject)}</h3><div class="codebox">${esc(row.body)}</div><p class="muted">${esc(row.active_from)} → ${esc(row.active_until)} · interval ${row.interval_time}s · ${row.active ? 'aktywny' : 'wyłączony'}</p></div>`;
-    document.querySelector('#editVac').onclick = () => vacationForm(mailbox, row);
-    const remove = document.querySelector('#delVac');
-    if (remove) remove.onclick = async () => {
-      if (!await confirmModal('Usuń vacation', `Wyłączyć i usunąć autoresponder dla ${mailbox}?`)) return;
-      await api(`/vacation/${enc(mailbox)}`, { method: 'DELETE' });
-      showToast('Vacation usunięty');
-      vacation();
+  function defaultVacation(mailbox) {
+    const localDate = date => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    const now = new Date();
+    return {
+      email: mailbox,
+      subject: 'Out of office',
+      body: '',
+      interval_time: 0,
+      active_from: localDate(now),
+      active_until: localDate(new Date(now.getTime() + 7 * 86400000)),
+      active: true,
     };
   }
 
-  function vacationForm(mailbox, row) {
-    formModal('Vacation', [
-      { name: 'subject', label: 'Temat', wide: true },
-      { name: 'body', label: 'Treść', type: 'textarea', wide: true },
-      { name: 'active_from', label: 'Od', type: 'date' },
-      { name: 'active_until', label: 'Do', type: 'date' },
-      { name: 'interval_time', label: 'Interwał odpowiedzi [s]', type: 'number' },
-      { name: 'active', label: 'Aktywny', type: 'checkbox', help: 'Autoresponder aktywny' },
-    ], row, async data => {
-      await api(`/vacation/${enc(mailbox)}`, {
-        method: 'PUT', body: JSON.stringify({ ...data, email: mailbox, interval_time: number(data.interval_time) }),
-      });
+  const vacationDate = value => String(value || '').slice(0, 10);
+
+  function vacationMailboxPicker(mailboxes) {
+    return new Promise(resolve => {
+      const modal = document.querySelector('#modal');
+      modal.innerHTML = `<form id="vacationMailboxPickerForm">
+        <div class="modal-head"><h2>${esc(t('Vacation'))}</h2><button class="btn ghost" type="button" data-cancel>${icon('x')}</button></div>
+        <div class="modal-body modal-body-single"><div class="vacation-mailbox-picker">
+          <label class="field"><span>${esc(t('Skrzynka dla autorespondera'))}</span><input id="vacationMailboxSearch" name="mailbox" type="text" inputmode="email" autocomplete="off" placeholder="user@example.org" required></label>
+          <div class="muted">${esc(t('Wpisz adres lub wyszukaj skrzynkę po adresie albo nazwie.'))}</div>
+          <div id="vacationMailboxResults" class="vacation-mailbox-results"></div>
+          <div id="vacationMailboxError" class="muted"></div>
+        </div></div>
+        <div class="modal-foot"><button class="btn" type="button" data-cancel>${esc(t('Anuluj'))}</button><button class="btn primary" type="submit">${esc(t('Edytuj autoresponder'))}</button></div>
+      </form>`;
+      const form = modal.querySelector('#vacationMailboxPickerForm');
+      const input = modal.querySelector('#vacationMailboxSearch');
+      const results = modal.querySelector('#vacationMailboxResults');
+      const error = modal.querySelector('#vacationMailboxError');
+      let filtered = [];
+      let settled = false;
+      const onCancel = event => { event.preventDefault(); finish(null); };
+      const finish = value => {
+        if (settled) return;
+        settled = true;
+        modal.removeEventListener('cancel', onCancel);
+        if (modal.open) modal.close();
+        modal.innerHTML = '';
+        resolve(value);
+      };
+      const render = () => {
+        const query = input.value.trim().toLowerCase();
+        filtered = mailboxes.filter(row => !query || row.username.toLowerCase().includes(query) || String(row.name || '').toLowerCase().includes(query)).slice(0, 40);
+        results.innerHTML = filtered.length ? filtered.map(row => `<button type="button" class="vacation-mailbox-result" data-mailbox="${esc(row.username)}"><span class="mono">${esc(row.username)}</span><span class="muted">${esc(row.name || '')}</span></button>`).join('') : `<div class="empty">${esc(t('Brak pasujących skrzynek'))}</div>`;
+        results.querySelectorAll('[data-mailbox]').forEach(button => {
+          button.onclick = () => finish(button.dataset.mailbox);
+        });
+      };
+      input.oninput = () => { error.textContent = ''; render(); };
+      form.onsubmit = event => {
+        event.preventDefault();
+        const value = input.value.trim().toLowerCase();
+        const exact = mailboxes.find(row => row.username.toLowerCase() === value);
+        if (exact) return finish(exact.username);
+        if (filtered.length === 1) return finish(filtered[0].username);
+        error.textContent = t('Wybierz istniejącą skrzynkę z listy.');
+      };
+      form.querySelectorAll('[data-cancel]').forEach(button => { button.onclick = () => finish(null); });
+      modal.addEventListener('cancel', onCancel, { once: true });
+      render();
+      modal.showModal();
+      input.focus();
     });
   }
 
+  async function renderVacationEditor(mailbox, adminMode) {
+    const existing = await api(`/vacation/${enc(mailbox)}`);
+    const row = existing || defaultVacation(mailbox);
+    row.active_from = vacationDate(row.active_from);
+    row.active_until = vacationDate(row.active_until);
+    const switchMailbox = adminMode ? `<button id="chooseVacationMailbox" class="btn">${icon('search')}Wybierz inną skrzynkę</button>` : '';
+    content().innerHTML = pageHead('Vacation', adminMode ? mailbox : 'Automatyczna odpowiedź dla Twojej skrzynki', switchMailbox) +
+      `<div class="panel panel-pad vacation-user-panel">
+        <form id="vacationUserForm" class="stack-form">
+          <div class="form-grid">
+            ${adminMode ? `<label class="field wide"><span>Skrzynka</span><input value="${esc(mailbox)}" readonly></label>` : ''}
+            <label class="field wide"><span>Temat</span><input name="subject" required maxlength="255" value="${esc(row.subject)}"></label>
+            <label class="field wide"><span>Treść</span><textarea name="body" required>${esc(row.body)}</textarea></label>
+            <label class="field"><span>Od</span><input name="active_from" type="date" required value="${esc(row.active_from)}"></label>
+            <label class="field"><span>Do</span><input name="active_until" type="date" required value="${esc(row.active_until)}"></label>
+            <label class="field"><span>Interwał odpowiedzi [s]</span><input name="interval_time" type="number" min="0" value="${number(row.interval_time)}"></label>
+            <label class="field checkbox-row"><input name="active" type="checkbox" ${row.active ? 'checked' : ''}><span>Autoresponder aktywny</span></label>
+          </div>
+          <div class="panel-actions"><button class="btn primary" type="submit">${icon('check-circle')}Zapisz Vacation</button>${existing ? `<button id="removeUserVacation" class="btn danger" type="button">${icon('trash')}Wyłącz/usuń</button>` : ''}</div>
+        </form>
+      </div>`;
+    document.querySelector('#chooseVacationMailbox')?.addEventListener('click', () => {
+      S.cache.vacationMailbox = '';
+      vacation();
+    });
+    document.querySelector('#vacationUserForm').onsubmit = async event => {
+      event.preventDefault();
+      const form = new FormData(event.target);
+      const submit = event.submitter || event.target.querySelector('button[type="submit"]');
+      if (submit) submit.disabled = true;
+      try {
+        await api(`/vacation/${enc(mailbox)}`, { method: 'PUT', body: JSON.stringify({
+          email: mailbox,
+          subject: form.get('subject'), body: form.get('body'),
+          active_from: form.get('active_from'), active_until: form.get('active_until'),
+          interval_time: number(form.get('interval_time')), active: form.get('active') === 'on',
+        }) });
+        showToast('Vacation zapisany');
+        await renderVacationEditor(mailbox, adminMode);
+      } catch (error) {
+        if (submit) submit.disabled = false;
+        showToast(error.message, true);
+      }
+    };
+    document.querySelector('#removeUserVacation')?.addEventListener('click', async () => {
+      if (!await confirmModal('Usuń vacation', `Wyłączyć i usunąć autoresponder dla ${mailbox}?`)) return;
+      await api(`/vacation/${enc(mailbox)}`, { method: 'DELETE' });
+      showToast('Vacation usunięty');
+      await renderVacationEditor(mailbox, adminMode);
+    });
+  }
+
+  async function vacation() {
+    if (S.me.kind === 'user') {
+      await renderVacationEditor(S.me.username, false);
+      return;
+    }
+
+    const mailboxes = await api('/mailboxes');
+    let mailbox = S.cache.vacationMailbox || '';
+    if (mailbox && !mailboxes.some(row => row.username.toLowerCase() === mailbox.toLowerCase())) mailbox = '';
+    if (!mailbox) mailbox = await vacationMailboxPicker(mailboxes);
+    if (!mailbox) {
+      content().innerHTML = pageHead('Vacation', 'Autoresponder', `<button id="chooseVacationMailbox" class="btn primary">${icon('search')}Wybierz skrzynkę</button>`) + '<div class="empty">Wybierz skrzynkę, dla której chcesz skonfigurować autoresponder.</div>';
+      document.querySelector('#chooseVacationMailbox').onclick = () => vacation();
+      return;
+    }
+    S.cache.vacationMailbox = mailbox;
+    await renderVacationEditor(mailbox, true);
+  }
 
 
   function sieveQuote(value) {

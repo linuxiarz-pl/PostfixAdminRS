@@ -28,6 +28,13 @@ use crate::{
 const BEGIN_MARKER: &str = "# BEGIN PostfixAdmin-RS managed DKIM maps";
 const END_MARKER: &str = "# END PostfixAdmin-RS managed DKIM maps";
 
+fn rspamd_io(action: &str, path: &Path, error: std::io::Error) -> AppError {
+    AppError::config(format!(
+        "Rspamd DKIM {action} {} failed: {error}",
+        path.display()
+    ))
+}
+
 fn default_true() -> bool {
     true
 }
@@ -97,7 +104,13 @@ pub(crate) async fn read_only_dns_records(
     let legacy = match fs::read_to_string(&cfg.signing_config).await {
         Ok(text) => parse_legacy_domain_blocks(&text, &cfg.default_selector),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(error) => return Err(error.into()),
+        Err(error) => {
+            return Err(rspamd_io(
+                "read signing config",
+                Path::new(&cfg.signing_config),
+                error,
+            ));
+        }
     };
     let mut result = Vec::new();
     for requested in domains {
@@ -142,7 +155,7 @@ async fn dns_record_from_private_key(
         Ok(metadata) if metadata.is_file() => {}
         Ok(_) => return Ok(None),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
+        Err(error) => return Err(rspamd_io("stat private key", private_path, error)),
     }
     let path = private_path.to_string_lossy().into_owned();
     let output = match timeout(
@@ -186,7 +199,13 @@ pub async fn list(
             .filter(|domain| session.can_manage_domain(domain))
             .collect(),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(error) => return Err(error.into()),
+        Err(error) => {
+            return Err(rspamd_io(
+                "read signing config",
+                Path::new(&cfg.signing_config),
+                error,
+            ));
+        }
     };
     let mut entries = Vec::new();
     for domain in domains {
@@ -205,13 +224,18 @@ pub async fn list(
         let private_path = raw_path
             .replace("$domain", &domain)
             .replace("$selector", &selector);
-        let private_exists = fs::metadata(&private_path)
-            .await
-            .map(|m| m.is_file())
-            .unwrap_or(false);
-        let dns_record = read_dns_sidecar(Path::new(&private_path))
-            .await
-            .unwrap_or_default();
+        let private_exists = match fs::metadata(&private_path).await {
+            Ok(metadata) => metadata.is_file(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => {
+                return Err(rspamd_io(
+                    "stat private key",
+                    Path::new(&private_path),
+                    error,
+                ));
+            }
+        };
+        let dns_record = read_dns_sidecar(Path::new(&private_path)).await?;
         entries.push(RspamdDkimEntry {
             domain,
             selector,
@@ -298,7 +322,10 @@ pub async fn generate(
     let parent = final_path
         .parent()
         .ok_or_else(|| AppError::config("Invalid Rspamd DKIM key path"))?;
-    fs::create_dir_all(parent).await?;
+    fs::create_dir_all(parent)
+        .await
+        .map_err(|error| rspamd_io("create key directory", parent, error))?;
+    set_mode(parent, 0o2750).await?;
     let tmp_path = parent.join(format!(
         ".{}.private.tmp-{}",
         input.selector,
@@ -324,10 +351,14 @@ pub async fn generate(
         return Err(AppError::conflict("Private key file already exists"));
     }
     if had_private {
-        fs::rename(&final_path, &backup_private).await?;
+        fs::rename(&final_path, &backup_private)
+            .await
+            .map_err(|error| rspamd_io("backup private key", &final_path, error))?;
     }
     if had_dns {
-        fs::rename(&dns_path, &backup_dns).await?;
+        fs::rename(&dns_path, &backup_dns)
+            .await
+            .map_err(|error| rspamd_io("backup DNS sidecar", &dns_path, error))?;
     }
     if let Err(error) = fs::rename(&tmp_path, &final_path).await {
         if had_private {
@@ -336,7 +367,7 @@ pub async fn generate(
         if had_dns {
             let _ = fs::rename(&backup_dns, &dns_path).await;
         }
-        return Err(error.into());
+        return Err(rspamd_io("activate generated private key", &final_path, error));
     }
     if let Err(error) = atomic_write(
         &dns_path,
@@ -547,7 +578,7 @@ pub async fn import_legacy_domain_blocks(
         if error.kind() == std::io::ErrorKind::NotFound {
             AppError::not_found("Rspamd dkim_signing.conf does not exist")
         } else {
-            error.into()
+            rspamd_io("read signing config for legacy import", config_path, error)
         }
     })?;
     let candidates = parse_legacy_domain_blocks(&text, &cfg.default_selector);
@@ -622,7 +653,9 @@ pub async fn import_legacy_domain_blocks(
     next.push_str(&managed_block(cfg));
     next.push('\n');
 
-    let metadata = fs::metadata(config_path).await?;
+    let metadata = fs::metadata(config_path)
+        .await
+        .map_err(|error| rspamd_io("stat signing config", config_path, error))?;
     let config_mode = metadata.permissions().mode() & 0o777;
     let backup_path = Path::new(&cfg.key_dir).join("dkim_signing.conf.pre-postfixadmin-rs");
     if fs::metadata(&backup_path).await.is_err() {
@@ -747,10 +780,10 @@ fn dns_sidecar(private_path: &Path) -> PathBuf {
 
 async fn read_dns_sidecar(private_path: &Path) -> AppResult<String> {
     let path = dns_sidecar(private_path);
-    match fs::read_to_string(path).await {
+    match fs::read_to_string(&path).await {
         Ok(value) => Ok(value.trim().to_string()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(error) => Err(error.into()),
+        Err(error) => Err(rspamd_io("read DNS sidecar", &path, error)),
     }
 }
 
@@ -875,7 +908,13 @@ async fn reject_legacy_domain(cfg: &RspamdDkimConfig, domain: &str) -> AppResult
     let text = match fs::read_to_string(&cfg.signing_config).await {
         Ok(value) => value,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
+        Err(error) => {
+            return Err(rspamd_io(
+                "read signing config",
+                Path::new(&cfg.signing_config),
+                error,
+            ));
+        }
     };
     if parse_legacy_domain_blocks(&text, &cfg.default_selector)
         .iter()
@@ -892,7 +931,7 @@ async fn read_map(path: &Path) -> AppResult<BTreeMap<String, String>> {
     let text = match fs::read_to_string(path).await {
         Ok(value) => value,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
-        Err(error) => return Err(error.into()),
+        Err(error) => return Err(rspamd_io("read map", path, error)),
     };
     let mut map = BTreeMap::new();
     for line in text.lines() {
@@ -933,22 +972,33 @@ async fn atomic_write(path: &Path, bytes: &[u8], mode: u32) -> AppResult<()> {
     let parent = path
         .parent()
         .ok_or_else(|| AppError::config(format!("Invalid path: {}", path.display())))?;
-    fs::create_dir_all(parent).await?;
+    fs::create_dir_all(parent)
+        .await
+        .map_err(|error| rspamd_io("create parent directory", parent, error))?;
     let name = path
         .file_name()
         .and_then(|v| v.to_str())
         .unwrap_or("managed");
     let tmp = parent.join(format!(".{name}.tmp-{}", std::process::id()));
-    fs::write(&tmp, bytes).await?;
+    fs::write(&tmp, bytes)
+        .await
+        .map_err(|error| rspamd_io("write temporary file", &tmp, error))?;
     set_mode(&tmp, mode).await?;
-    fs::rename(&tmp, path).await?;
+    fs::rename(&tmp, path)
+        .await
+        .map_err(|error| rspamd_io("replace managed file", path, error))?;
     Ok(())
 }
 
 async fn set_mode(path: &Path, mode: u32) -> AppResult<()> {
-    let mut permissions = fs::metadata(path).await?.permissions();
+    let mut permissions = fs::metadata(path)
+        .await
+        .map_err(|error| rspamd_io("stat path for chmod", path, error))?
+        .permissions();
     permissions.set_mode(mode);
-    fs::set_permissions(path, permissions).await?;
+    fs::set_permissions(path, permissions)
+        .await
+        .map_err(|error| rspamd_io("chmod", path, error))?;
     Ok(())
 }
 
@@ -981,10 +1031,11 @@ fn strip_managed_block(text: &str) -> String {
 }
 
 async fn managed_config_present(cfg: &RspamdDkimConfig) -> AppResult<bool> {
-    match fs::read_to_string(&cfg.signing_config).await {
+    let path = Path::new(&cfg.signing_config);
+    match fs::read_to_string(path).await {
         Ok(text) => Ok(text.contains(BEGIN_MARKER) && text.contains(END_MARKER)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error.into()),
+        Err(error) => Err(rspamd_io("read signing config", path, error)),
     }
 }
 
@@ -1001,10 +1052,17 @@ async fn write_signing_config(
         .write(true)
         .truncate(true)
         .open(path)
-        .await?;
-    file.write_all(bytes).await?;
-    file.flush().await?;
-    file.sync_all().await?;
+        .await
+        .map_err(|error| rspamd_io("open signing config for writing", path, error))?;
+    file.write_all(bytes)
+        .await
+        .map_err(|error| rspamd_io("write signing config", path, error))?;
+    file.flush()
+        .await
+        .map_err(|error| rspamd_io("flush signing config", path, error))?;
+    file.sync_all()
+        .await
+        .map_err(|error| rspamd_io("sync signing config", path, error))?;
     Ok(())
 }
 
@@ -1013,12 +1071,12 @@ async fn ensure_managed_config(cfg: &RspamdDkimConfig) -> AppResult<()> {
     let old = match fs::read_to_string(path).await {
         Ok(value) => value,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(error.into()),
+        Err(error) => return Err(rspamd_io("read signing config", path, error)),
     };
     let (config_mode, existed) = match fs::metadata(path).await {
         Ok(metadata) => (metadata.permissions().mode() & 0o777, true),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => (0o644, false),
-        Err(error) => return Err(error.into()),
+        Err(error) => return Err(rspamd_io("stat signing config", path, error)),
     };
     let clean = strip_managed_block(&old);
     if clean.lines().any(|line| {
@@ -1080,7 +1138,9 @@ async fn generate_key(
         let fake = format!(
             "-----BEGIN PRIVATE KEY-----\nPOSTFIXADMIN-RS-DEV-MOCK-{domain}-{selector}\n-----END PRIVATE KEY-----\n"
         );
-        fs::write(private_path, fake).await?;
+        fs::write(private_path, fake)
+            .await
+            .map_err(|error| rspamd_io("write development mock private key", private_path, error))?;
         return Ok(format!(
             "{selector}._domainkey.{domain}. IN TXT \"v=DKIM1; k=rsa; p=DEV-MOCK-NOT-FOR-PRODUCTION\""
         ));
@@ -1108,7 +1168,13 @@ async fn generate_key(
             .output(),
     )
     .await
-    .map_err(|_| AppError::config("rspamadm dkim_keygen timed out"))??;
+    .map_err(|_| AppError::config("rspamadm dkim_keygen timed out"))?
+    .map_err(|error| {
+        AppError::config(format!(
+            "Failed to execute {} dkim_keygen: {error}",
+            cfg.rspamadm
+        ))
+    })?;
     if !output.status.success() {
         return Err(AppError::config(format!(
             "rspamadm dkim_keygen failed: {}",
@@ -1117,9 +1183,13 @@ async fn generate_key(
     }
     let dns = String::from_utf8(output.stdout)
         .map_err(|_| AppError::config("rspamadm returned non-UTF8 DKIM record"))?;
-    let metadata = fs::metadata(private_path)
-        .await
-        .map_err(|_| AppError::config("rspamadm did not create the private key file"))?;
+    let metadata = match fs::metadata(private_path).await {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(AppError::config("rspamadm did not create the private key file"));
+        }
+        Err(error) => return Err(rspamd_io("stat generated private key", private_path, error)),
+    };
     if metadata.len() == 0 {
         return Err(AppError::config("rspamadm created an empty private key"));
     }
@@ -1140,7 +1210,13 @@ async fn config_test(cfg: &RspamdDkimConfig) -> AppResult<String> {
             .output(),
     )
     .await
-    .map_err(|_| AppError::config("rspamadm configtest timed out"))??;
+    .map_err(|_| AppError::config("rspamadm configtest timed out"))?
+    .map_err(|error| {
+        AppError::config(format!(
+            "Failed to execute {} configtest: {error}",
+            cfg.rspamadm
+        ))
+    })?;
     if !output.status.success() {
         return Err(AppError::config(format!(
             "rspamadm configtest failed: {}",
@@ -1170,7 +1246,8 @@ async fn reload_rspamd(cfg: &RspamdDkimConfig) -> AppResult<String> {
             .output(),
     )
     .await
-    .map_err(|_| AppError::config("Rspamd reload command timed out"))??;
+    .map_err(|_| AppError::config("Rspamd reload command timed out"))?
+    .map_err(|error| AppError::config(format!("Failed to execute Rspamd reload command: {error}")))?;
     if !output.status.success() {
         return Err(AppError::config(format!(
             "Rspamd reload failed: {}",
@@ -1192,7 +1269,11 @@ async fn require_existing_key_under_dir(cfg: &RspamdDkimConfig, input: &str) -> 
             "Private key must be inside rspamd_dkim.key_dir",
         ));
     }
-    if !fs::metadata(&key).await?.is_file() {
+    if !fs::metadata(&key)
+        .await
+        .map_err(|error| rspamd_io("stat private key", &key, error))?
+        .is_file()
+    {
         return Err(AppError::bad_request("Private key path is not a file"));
     }
     Ok(key)
@@ -1202,12 +1283,12 @@ async fn remove_managed_key_file(cfg: &RspamdDkimConfig, path: &Path) -> AppResu
     let key_dir = match fs::canonicalize(&cfg.key_dir).await {
         Ok(value) => value,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
+        Err(error) => return Err(rspamd_io("canonicalize key directory", Path::new(&cfg.key_dir), error)),
     };
     let key = match fs::canonicalize(path).await {
         Ok(value) => value,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
+        Err(error) => return Err(rspamd_io("canonicalize private key", path, error)),
     };
     if !key.starts_with(&key_dir) {
         return Err(AppError::forbidden(
@@ -1215,11 +1296,13 @@ async fn remove_managed_key_file(cfg: &RspamdDkimConfig, path: &Path) -> AppResu
         ));
     }
     let sidecar = dns_sidecar(&key);
-    fs::remove_file(&key).await?;
+    fs::remove_file(&key)
+        .await
+        .map_err(|error| rspamd_io("delete private key", &key, error))?;
     if let Err(error) = fs::remove_file(&sidecar).await
         && error.kind() != std::io::ErrorKind::NotFound
     {
-        return Err(error.into());
+        return Err(rspamd_io("delete DNS sidecar", &sidecar, error));
     }
     if let Some(parent) = key.parent() {
         let _ = fs::remove_dir(parent).await;

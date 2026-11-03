@@ -1,4 +1,4 @@
-# PostfixAdmin-RS 0.0.1-dev - test checklist
+# PostfixAdmin-RS 0.0.2 - test checklist
 
 ## 1. Static / compiler gate
 
@@ -124,7 +124,7 @@ flag columns must not be selected without the normalization helper.
 
 ## Debian package
 
-Run `./scripts/build-deb.sh`. Expected output is `packages/postfixadmin-rs_0.0.1~dev_<arch>.deb` plus `.sha256`. Install on a disposable Debian-compatible host first and configure `/etc/postfixadmin-rs/config.toml` before enabling the service. Verify `getent passwd postfixadmin`, `systemctl cat postfixadmin-rs` (User/Group must be `postfixadmin`), and permissions `root:postfixadmin 0640` on the config file.
+Run `./scripts/build-deb.sh`. Expected output is `packages/postfixadmin-rs_0.0.2_<arch>.deb` plus `.sha256`. Install on a disposable Debian-compatible host first and configure `/etc/postfixadmin-rs/config.toml` before enabling the service. Verify `getent passwd postfixadmin`, `systemctl cat postfixadmin-rs` (User/Group must be `postfixadmin`), and permissions `root:postfixadmin 0640` on the config file.
 
 ## Local Rust quality gate
 

@@ -208,7 +208,7 @@ esac
   exit 1
 }
 
-echo "PostfixAdmin RS 0.0.1-dev: http://127.0.0.1:8080"
+echo "PostfixAdmin RS 0.0.2: http://127.0.0.1:8080"
 echo "Config: $POSTFIXADMIN_RS_CONFIG"
 if [ "$DEV_DB_MODE" = "mock" ]; then
   echo "DB:     SQLite mock ($DEV_DB)"

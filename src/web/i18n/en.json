@@ -297,8 +297,8 @@
     "Brak celów aliasu.": "No alias targets.",
     "Automatyczna odpowiedź dla Twojej skrzynki": "Automatic reply for your mailbox",
     "Od": "From",
-    "Zapisz Vacation": "Save vacation",
-    "Vacation zapisany": "Vacation saved",
+    "Zapisz Vacation": "Save autoresponder",
+    "Vacation zapisany": "Autoresponder saved",
     "ManageSieve — reguły po stronie serwera": "ManageSieve — server-side rules",
     "Nowy skrypt": "New script",
     "Skrypty": "Scripts",
@@ -341,7 +341,19 @@
     "Rekord DNS": "DNS record",
     "Rekordy DNS DKIM dla Twojej domeny — tylko do odczytu": "DKIM DNS records for your domain — read-only",
     "Brak skonfigurowanego rekordu DKIM dla tej domeny.": "No DKIM record is configured for this domain.",
-    "Rspamd DKIM records are not readable on this application node": "Rspamd DKIM records are not readable on this application node"
+    "Rspamd DKIM records are not readable on this application node": "Rspamd DKIM records are not readable on this application node",
+    "Aliasy użytkowników": "User aliases",
+    "Aliasy techniczne": "Technical aliases",
+    "Wpisz tylko część przed znakiem @": "Enter only the part before @",
+    "Podaj wyłącznie adresy docelowe przekierowania.": "Enter forwarding destination addresses only.",
+    "Wpisz adres lub wyszukaj skrzynkę po adresie albo nazwie.": "Enter an address or search for a mailbox by address or name.",
+    "Edytuj autoresponder": "Edit autoresponder",
+    "Brak pasujących skrzynek": "No matching mailboxes",
+    "Wybierz istniejącą skrzynkę z listy.": "Select an existing mailbox from the list.",
+    "Wybierz inną skrzynkę": "Choose another mailbox",
+    "Wybierz skrzynkę": "Choose mailbox",
+    "Wybierz skrzynkę, dla której chcesz skonfigurować autoresponder.": "Choose the mailbox for which you want to configure an autoresponder.",
+    "Skrzynka": "Mailbox"
   },
   "patterns": [
     {
@@ -415,6 +427,10 @@
     {
       "match": "^Pominięto: (\\d+)$",
       "replace": "Skipped: $1"
+    },
+    {
+      "match": "^Wpisz tylko nazwę przed @(.+)$",
+      "replace": "Enter only the name before @$1"
     }
   ]
 }

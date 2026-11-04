@@ -48,10 +48,16 @@ pub struct DomainSummary {
     pub dns_checked: Option<String>,
     pub alias_count: i64,
     pub mailbox_count: i64,
+    /// Sum of the mailbox quotas (MB).
+    pub quota_allocated_mb: i64,
+    /// Used storage reported by Dovecot (MB), if quota tracking is enabled.
+    pub quota_used_mb: Option<i64>,
+    pub can_edit: bool,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct DomainInput {
+    #[serde(default)]
     pub domain: String,
     #[serde(default)]
     pub description: String,
@@ -67,6 +73,49 @@ pub struct DomainInput {
     pub password_expiry: Option<i64>,
     #[serde(default = "default_true")]
     pub default_aliases: bool,
+}
+
+/// One page of a list result.
+#[derive(Debug, Serialize)]
+pub struct Page<T> {
+    pub items: Vec<T>,
+    pub total: i64,
+    pub page: usize,
+    pub page_size: usize,
+}
+
+/// Common list query parameters (`list-virtual.php` style).
+#[derive(Debug, Default, Deserialize)]
+pub struct ListQuery {
+    pub domain: Option<String>,
+    /// Free-text search.
+    pub q: Option<String>,
+    /// 1-based page number.
+    pub page: Option<usize>,
+    /// Page size; `0` returns everything.
+    pub page_size: Option<usize>,
+    /// Optional status filter (aliases): active | inactive | forward | catchall
+    pub status: Option<String>,
+}
+
+impl ListQuery {
+    /// Returns `(limit, offset, page, page_size)`; `limit == None` = unlimited.
+    pub fn paging(&self, default_size: usize) -> (Option<i64>, i64, usize, usize) {
+        let size = self.page_size.unwrap_or(default_size).min(500);
+        let page = self.page.unwrap_or(1).max(1);
+        if size == 0 {
+            return (None, 0, 1, 0);
+        }
+        (Some(size as i64), ((page - 1) * size) as i64, page, size)
+    }
+
+    pub fn search(&self) -> Option<String> {
+        self.q
+            .as_deref()
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .map(|q| q.chars().take(128).collect())
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -86,24 +135,31 @@ pub struct MailboxSummary {
     pub vacation_active: bool,
     pub created: Option<String>,
     pub modified: Option<String>,
+    /// Quota in MB (`-1` = disabled, `0` = unlimited).
+    pub quota_mb: i64,
+    /// Forwarding targets of the mailbox alias (without the mailbox itself and
+    /// without the internal vacation address).
+    pub forward_to: Vec<String>,
+    /// Mail is delivered to the mailbox (alias contains the mailbox itself).
+    pub deliver_to_mailbox: bool,
+    pub totp_enabled: bool,
+    pub password_expired: bool,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct MailboxInput {
     pub username: Option<String>,
     pub local_part: Option<String>,
+    #[serde(default)]
     pub domain: String,
-    #[serde(default)]
-    pub name: String,
+    pub name: Option<String>,
     pub password: Option<String>,
+    /// Quota in MB.
     pub quota: Option<i64>,
-    #[serde(default = "default_true")]
-    pub active: bool,
+    pub active: Option<bool>,
     pub smtp_active: Option<bool>,
-    #[serde(default)]
-    pub phone: String,
-    #[serde(default)]
-    pub email_other: String,
+    pub phone: Option<String>,
+    pub email_other: Option<String>,
     #[serde(default)]
     pub send_welcome: bool,
 }
@@ -118,20 +174,21 @@ pub struct AliasSummary {
     pub is_mailbox: bool,
     pub technical: bool,
     pub status: Vec<String>,
+    pub catch_all: bool,
+    pub can_edit: bool,
+    pub can_delete: bool,
+    pub modified: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct AliasInput {
     pub address: Option<String>,
     pub local_part: Option<String>,
+    #[serde(default)]
     pub domain: String,
-    pub goto: Vec<String>,
-    #[serde(default)]
-    pub description: String,
-    #[serde(default = "default_true")]
-    pub active: bool,
-    #[serde(default)]
-    pub store_and_forward: bool,
+    pub goto: Option<Vec<String>>,
+    pub description: Option<String>,
+    pub active: Option<bool>,
     #[serde(default)]
     pub save_goto_default: bool,
 }
@@ -152,6 +209,7 @@ pub struct AliasDomainSummary {
     pub target_domain: String,
     pub description: String,
     pub active: bool,
+    pub modified: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

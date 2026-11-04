@@ -28,6 +28,7 @@ pub struct Session {
     pub csrf: String,
     mail_password: Option<Arc<str>>,
     expires_at: Instant,
+    pub validated_at: Instant,
 }
 
 impl Session {
@@ -123,9 +124,47 @@ impl AuthStore {
             csrf: random_token(32),
             mail_password,
             expires_at: Instant::now() + self.timeout,
+            validated_at: Instant::now(),
         };
         self.sessions.insert(token.clone(), session.clone());
         (token, session)
+    }
+
+    /// Store refreshed authorization data (role, domain scope) for a session
+    /// after it was re-validated against the database.
+    pub fn refresh_session(&self, token: &str, role: Role, allowed_domains: Arc<[String]>) {
+        if let Some(mut session) = self.sessions.get_mut(token) {
+            session.role = role;
+            session.allowed_domains = allowed_domains;
+            session.validated_at = Instant::now();
+        }
+    }
+
+    /// Revoke every session of an account (password change by admin,
+    /// account deletion). The current session can be kept with `keep`.
+    pub fn revoke_user(&self, kind: AccountKind, username: &str, keep: Option<&str>) {
+        self.sessions.retain(|token, session| {
+            Some(token.as_str()) == keep
+                || session.kind != kind
+                || !session.username.eq_ignore_ascii_case(username)
+        });
+    }
+
+    /// Drop expired sessions, MFA challenges and stale rate-limit buckets.
+    pub fn purge_expired(&self) {
+        let now = Instant::now();
+        self.sessions.retain(|_, session| session.expires_at > now);
+        self.pending.retain(|_, pending| pending.expires_at > now);
+        let window = self.login_window;
+        self.attempts.retain(|_, attempts| {
+            while attempts
+                .front()
+                .is_some_and(|t| now.duration_since(*t) > window)
+            {
+                attempts.pop_front();
+            }
+            !attempts.is_empty()
+        });
     }
 
     pub fn get_session(&self, token: &str) -> Option<Session> {

@@ -52,7 +52,7 @@ pub async fn list(
     State(state): State<Arc<AppState>>,
     jar: CookieJar,
 ) -> AppResult<Json<Vec<FetchmailSummary>>> {
-    let session = routes::session(&state, &jar)?;
+    let session = routes::session(&state, &jar).await?;
     if !state.config.features.fetchmail {
         return Ok(Json(Vec::new()));
     }
@@ -124,7 +124,7 @@ pub async fn create(
     headers: HeaderMap,
     Json(input): Json<FetchmailInput>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     require(&state, &session, &input.mailbox)?;
     let mailbox = validation::email(&input.mailbox)?;
     let (_, domain) = mailbox.rsplit_once('@').expect("validated email");
@@ -203,7 +203,7 @@ pub async fn create(
     query = query
         .bind(input.src_auth.as_deref().unwrap_or("password"))
         .bind(&input.src_user)
-        .bind(&input.src_password)
+        .bind(encode_src_password(&input.src_password))
         .bind(&input.src_folder)
         .bind(input.poll_time)
         .bind(input.fetchall)
@@ -247,7 +247,7 @@ pub async fn update(
     headers: HeaderMap,
     Json(input): Json<FetchmailInput>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     let table = state.db.table(Table::Fetchmail);
     let get = state
         .db
@@ -320,7 +320,7 @@ pub async fn update(
         .bind(input.src_auth.as_deref().unwrap_or("password"))
         .bind(&input.src_user);
     if !input.src_password.is_empty() {
-        query = query.bind(&input.src_password);
+        query = query.bind(encode_src_password(&input.src_password));
     }
     query = query
         .bind(&input.src_folder)
@@ -354,7 +354,7 @@ pub async fn remove(
     jar: CookieJar,
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     let table = state.db.table(Table::Fetchmail);
     let get = state
         .db
@@ -444,5 +444,20 @@ fn map(row: &sqlx::any::AnyRow) -> FetchmailSummary {
         returned_text: row_string(row, "returned_text"),
         mda: row_string(row, "mda"),
         active: row_bool(row, "active"),
+    }
+}
+
+/// PostfixAdmin stores `src_password` base64-encoded (field type `b64p`);
+/// `ADDITIONS/fetchmail.pl` decodes it before calling fetchmail.
+fn encode_src_password(password: &str) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(password.as_bytes())
+}
+
+#[cfg(test)]
+mod b64_tests {
+    #[test]
+    fn src_password_is_base64_like_postfixadmin() {
+        assert_eq!(super::encode_src_password("secret"), "c2VjcmV0");
     }
 }

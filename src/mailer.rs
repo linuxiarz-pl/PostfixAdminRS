@@ -18,7 +18,8 @@ fn transport(config: &AppConfig) -> AppResult<AsyncSmtpTransport<Tokio1Executor>
             .map_err(|e| AppError::Mail(e.to_string()))?,
         _ => AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&smtp.host),
     }
-    .port(smtp.port);
+    .port(smtp.port)
+    .timeout(Some(std::time::Duration::from_secs(15)));
 
     if !smtp.client_name.trim().is_empty() {
         builder = builder.hello_name(ClientId::Domain(smtp.client_name.trim().to_string()));

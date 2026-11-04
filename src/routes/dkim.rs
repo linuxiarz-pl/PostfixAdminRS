@@ -67,7 +67,7 @@ pub async fn dns_records(
     State(state): State<Arc<AppState>>,
     jar: CookieJar,
 ) -> AppResult<Json<DkimDnsResponse>> {
-    let session = routes::session(&state, &jar)?;
+    let session = routes::session(&state, &jar).await?;
     if !session.role.is_admin() && !state.config.dkim.user_read_only {
         return Err(AppError::forbidden(
             "DKIM read-only view is disabled for mailbox users",
@@ -133,7 +133,7 @@ pub async fn list_keys(
     State(state): State<Arc<AppState>>,
     jar: CookieJar,
 ) -> AppResult<Json<Vec<DkimKeySummary>>> {
-    let session = routes::session(&state, &jar)?;
+    let session = routes::session(&state, &jar).await?;
     dkim_role(&state, &session)?;
     if !state.db.has_table(Table::Dkim).await {
         return Ok(Json(Vec::new()));
@@ -165,7 +165,7 @@ pub async fn create_key(
     headers: HeaderMap,
     Json(mut input): Json<DkimKeyInput>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     dkim_role(&state, &session)?;
     input.domain_name = validation::domain(&input.domain_name)?;
     session.require_domain(&input.domain_name)?;
@@ -214,7 +214,7 @@ pub async fn update_key(
     headers: HeaderMap,
     Json(mut input): Json<DkimKeyInput>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     dkim_role(&state, &session)?;
     let table = state.db.table(Table::Dkim);
     let get = state.db.q(&format!(
@@ -258,7 +258,7 @@ pub async fn remove_key(
     jar: CookieJar,
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     dkim_role(&state, &session)?;
     let table = state.db.table(Table::Dkim);
     let get = state.db.q(&format!(
@@ -293,7 +293,7 @@ pub async fn list_signing(
     State(state): State<Arc<AppState>>,
     jar: CookieJar,
 ) -> AppResult<Json<Vec<serde_json::Value>>> {
-    let session = routes::session(&state, &jar)?;
+    let session = routes::session(&state, &jar).await?;
     dkim_role(&state, &session)?;
     let signing = state.db.table(Table::DkimSigning);
     let keys = state.db.table(Table::Dkim);
@@ -335,7 +335,7 @@ pub async fn create_signing(
     headers: HeaderMap,
     Json(input): Json<DkimSigningInput>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     dkim_role(&state, &session)?;
     let author = validate_author(&input.author)?;
     let domain = author.rsplit_once('@').map(|(_, d)| d).unwrap_or(&author);
@@ -370,7 +370,7 @@ pub async fn update_signing(
     headers: HeaderMap,
     Json(input): Json<DkimSigningInput>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     dkim_role(&state, &session)?;
     let table = state.db.table(Table::DkimSigning);
     let get = state
@@ -406,7 +406,7 @@ pub async fn remove_signing(
     jar: CookieJar,
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     dkim_role(&state, &session)?;
     let table = state.db.table(Table::DkimSigning);
     let get = state

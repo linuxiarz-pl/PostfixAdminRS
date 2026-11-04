@@ -15,7 +15,7 @@ use std::{process::Stdio, sync::Arc};
 use tokio::process::Command;
 
 pub async fn download(State(state): State<Arc<AppState>>, jar: CookieJar) -> AppResult<Response> {
-    let s = routes::session(&state, &jar)?;
+    let s = routes::session(&state, &jar).await?;
     s.require_global()?;
     if !state.config.features.backup {
         return Err(AppError::forbidden("Backup is disabled"));

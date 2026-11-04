@@ -73,6 +73,14 @@ impl Db {
         })
     }
 
+    pub fn prefix(&self) -> &str {
+        &self.prefix
+    }
+
+    pub fn forget_column_cache(&self) {
+        self.column_cache.clear();
+    }
+
     pub fn pool(&self) -> &AnyPool {
         &self.pool
     }
@@ -145,8 +153,18 @@ impl Db {
     pub fn cast_i64(&self, expr: &str) -> String {
         match self.dialect {
             Dialect::MySql => format!("CAST({expr} AS SIGNED)"),
-            Dialect::Postgres => format!("CAST({expr} AS BIGINT)"),
+            // PostgreSQL has no boolean -> bigint cast; boolean -> integer exists.
+            Dialect::Postgres => format!("CAST(CAST({expr} AS INTEGER) AS BIGINT)"),
             Dialect::Sqlite => format!("CAST({expr} AS INTEGER)"),
+        }
+    }
+
+    /// Placeholder for a timestamp value bound as text. PostgreSQL does not
+    /// coerce a text parameter into a timestamp column implicitly.
+    pub fn ts_param(&self) -> &'static str {
+        match self.dialect {
+            Dialect::Postgres => "CAST(? AS TIMESTAMP)",
+            Dialect::MySql | Dialect::Sqlite => "?",
         }
     }
 
@@ -222,311 +240,79 @@ impl Db {
         Ok(())
     }
 
-    /// Creates an isolated SQLite schema used only by `dev.sh`.
-    /// It intentionally mirrors a superset of PostfixAdmin columns so UI/API
-    /// development does not require a copy of the production mail database.
+    /// Creates an isolated SQLite database used only by `dev.sh`: the regular
+    /// PostfixAdmin schema (same code path as `--init-schema`) plus test data.
     pub async fn initialize_dev_mock(&self, config: &AppConfig) -> AppResult<()> {
         if !config.database.dev_mock || self.dialect != Dialect::Sqlite {
             return Ok(());
         }
-
+        crate::schema::upgrade(self, false).await?;
         let admin = self.table(Table::Admin);
-        let alias = self.table(Table::Alias);
-        let alias_domain = self.table(Table::AliasDomain);
-        let config_table = self.table(Table::Config);
+        let existing = sqlx::query(&format!("SELECT COUNT(*) AS n FROM {admin}"))
+            .fetch_one(&self.pool)
+            .await?;
+        if row_i64(&existing, "n") > 0 {
+            tracing::info!("development PostfixAdmin mock database is ready");
+            return Ok(());
+        }
         let domain = self.table(Table::Domain);
         let domain_admins = self.table(Table::DomainAdmins);
-        let fetchmail = self.table(Table::Fetchmail);
-        let log = self.table(Table::Log);
         let mailbox = self.table(Table::Mailbox);
-        let vacation = self.table(Table::Vacation);
-        let vacation_notification = self.table(Table::VacationNotification);
-        let quota = self.table(Table::Quota);
-        let quota2 = self.table(Table::Quota2);
-        let dkim = self.table(Table::Dkim);
-        let dkim_signing = self.table(Table::DkimSigning);
-        let totp_exception = self.table(Table::TotpException);
-        let app_password = self.table(Table::MailboxAppPassword);
+        let alias = self.table(Table::Alias);
+        let alias_domain = self.table(Table::AliasDomain);
         let admin_preferences = self.table(Table::AdminPreferences);
-
-        let statements = vec![
+        let quota2 = self.table(Table::Quota2);
+        let now = "CURRENT_TIMESTAMP";
+        let seeds = [
             format!(
-                r#"CREATE TABLE IF NOT EXISTS {admin} (
-                username TEXT PRIMARY KEY,
-                password TEXT NOT NULL,
-                superadmin INTEGER NOT NULL DEFAULT 0,
-                created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                modified TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                active INTEGER NOT NULL DEFAULT 1,
-                phone TEXT NOT NULL DEFAULT '',
-                email_other TEXT NOT NULL DEFAULT '',
-                token TEXT NOT NULL DEFAULT '',
-                token_validity TEXT NOT NULL DEFAULT '2000-01-01 00:00:00',
-                totp_secret TEXT
-            )"#
+                "INSERT INTO {domain} (domain,description,aliases,mailboxes,maxquota,quota,transport,backupmx,created,modified,active,password_expiry,dns_active,dns_checked) VALUES ('example.test','Development mock domain',100,100,1024,10240,'virtual',0,{now},{now},1,90,1,{now})"
             ),
             format!(
-                r#"CREATE TABLE IF NOT EXISTS {domain} (
-                domain TEXT PRIMARY KEY,
-                description TEXT NOT NULL DEFAULT '',
-                aliases INTEGER NOT NULL DEFAULT 10,
-                mailboxes INTEGER NOT NULL DEFAULT 10,
-                maxquota INTEGER NOT NULL DEFAULT 10,
-                quota INTEGER NOT NULL DEFAULT 2048,
-                transport TEXT NOT NULL DEFAULT 'virtual',
-                backupmx INTEGER NOT NULL DEFAULT 0,
-                created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                modified TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                active INTEGER NOT NULL DEFAULT 1,
-                password_expiry INTEGER NOT NULL DEFAULT 0,
-                dns_active INTEGER,
-                dns_checked TEXT
-            )"#
+                "INSERT INTO {domain} (domain,description,aliases,mailboxes,maxquota,quota,transport,backupmx,created,modified,active,password_expiry) VALUES ('second.test','Second development domain',10,5,512,2048,'virtual',0,{now},{now},1,0)"
             ),
             format!(
-                r#"CREATE TABLE IF NOT EXISTS {domain_admins} (
-                username TEXT NOT NULL,
-                domain TEXT NOT NULL,
-                created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                active INTEGER NOT NULL DEFAULT 1,
-                PRIMARY KEY (username, domain)
-            )"#
+                "INSERT INTO {domain} (domain,description,aliases,mailboxes,maxquota,quota,transport,backupmx,created,modified,active,password_expiry) VALUES ('alias.example.test','Alias domain for example.test',0,0,0,0,'virtual',0,{now},{now},1,0)"
             ),
             format!(
-                r#"CREATE TABLE IF NOT EXISTS {mailbox} (
-                username TEXT PRIMARY KEY,
-                password TEXT NOT NULL,
-                name TEXT NOT NULL DEFAULT '',
-                maildir TEXT NOT NULL DEFAULT '',
-                quota INTEGER NOT NULL DEFAULT 0,
-                local_part TEXT NOT NULL DEFAULT '',
-                domain TEXT NOT NULL,
-                created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                modified TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                active INTEGER NOT NULL DEFAULT 1,
-                smtp_active INTEGER NOT NULL DEFAULT 1,
-                password_expiry TEXT NOT NULL DEFAULT '9999-12-31 23:59:59',
-                phone TEXT NOT NULL DEFAULT '',
-                email_other TEXT NOT NULL DEFAULT '',
-                token TEXT NOT NULL DEFAULT '',
-                token_validity TEXT NOT NULL DEFAULT '2000-01-01 00:00:00',
-                totp_secret TEXT
-            )"#
+                "INSERT INTO {admin} (username,password,superadmin,created,modified,active,email_other) VALUES ('admin@example.test','{{PLAIN}}admin123',1,{now},{now},1,'admin@example.test')"
             ),
             format!(
-                r#"CREATE TABLE IF NOT EXISTS {alias} (
-                address TEXT PRIMARY KEY,
-                goto TEXT NOT NULL,
-                domain TEXT NOT NULL,
-                description TEXT NOT NULL DEFAULT '',
-                created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                modified TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                active INTEGER NOT NULL DEFAULT 1
-            )"#
+                "INSERT INTO {domain_admins} (username,domain,created,active) VALUES ('admin@example.test','ALL',{now},1)"
             ),
             format!(
-                r#"CREATE TABLE IF NOT EXISTS {alias_domain} (
-                alias_domain TEXT PRIMARY KEY,
-                target_domain TEXT NOT NULL,
-                description TEXT NOT NULL DEFAULT '',
-                created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                modified TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                active INTEGER NOT NULL DEFAULT 1
-            )"#
+                "INSERT INTO {admin} (username,password,superadmin,created,modified,active,email_other) VALUES ('domain-admin@example.test','{{PLAIN}}domain123',0,{now},{now},1,'domain-admin@example.test')"
             ),
             format!(
-                r#"CREATE TABLE IF NOT EXISTS {fetchmail} (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                domain TEXT NOT NULL DEFAULT '',
-                mailbox TEXT NOT NULL,
-                src_server TEXT NOT NULL,
-                src_port INTEGER,
-                src_auth TEXT,
-                src_user TEXT NOT NULL,
-                src_password TEXT NOT NULL,
-                src_folder TEXT NOT NULL DEFAULT '',
-                poll_time INTEGER NOT NULL DEFAULT 10,
-                fetchall INTEGER NOT NULL DEFAULT 0,
-                keep INTEGER NOT NULL DEFAULT 0,
-                protocol TEXT NOT NULL DEFAULT 'POP3',
-                usessl INTEGER NOT NULL DEFAULT 0,
-                sslcertck INTEGER NOT NULL DEFAULT 0,
-                sslcertpath TEXT NOT NULL DEFAULT '',
-                sslfingerprint TEXT NOT NULL DEFAULT '',
-                extra_options TEXT NOT NULL DEFAULT '',
-                returned_text TEXT NOT NULL DEFAULT '',
-                mda TEXT NOT NULL DEFAULT '',
-                date TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                modified TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                active INTEGER NOT NULL DEFAULT 1
-            )"#
+                "INSERT INTO {domain_admins} (username,domain,created,active) VALUES ('domain-admin@example.test','example.test',{now},1)"
             ),
             format!(
-                r#"CREATE TABLE IF NOT EXISTS {vacation} (
-                email TEXT PRIMARY KEY,
-                subject TEXT NOT NULL DEFAULT '',
-                body TEXT NOT NULL DEFAULT '',
-                activefrom TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                activeuntil TEXT NOT NULL DEFAULT '9999-12-31 23:59:59',
-                cache TEXT NOT NULL DEFAULT '',
-                domain TEXT NOT NULL DEFAULT '',
-                interval_time INTEGER NOT NULL DEFAULT 0,
-                created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                modified TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                active INTEGER NOT NULL DEFAULT 1
-            )"#
+                "INSERT INTO {mailbox} (username,password,name,maildir,quota,local_part,domain,created,modified,active,smtp_active,email_other,password_expiry) VALUES ('user@example.test','{{PLAIN}}user123','Development User','example.test/user/',104857600,'user','example.test',{now},{now},1,1,'user@example.test','9999-12-31 23:59:59')"
             ),
             format!(
-                r#"CREATE TABLE IF NOT EXISTS {vacation_notification} (
-                on_vacation TEXT NOT NULL,
-                notified TEXT NOT NULL,
-                notified_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                PRIMARY KEY (on_vacation, notified)
-            )"#
+                "INSERT INTO {alias} (address,goto,domain,description,created,modified,active) VALUES ('user@example.test','user@example.test','example.test','',{now},{now},1)"
             ),
             format!(
-                r#"CREATE TABLE IF NOT EXISTS {log} (
-                timestamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                username TEXT NOT NULL DEFAULT '',
-                domain TEXT NOT NULL DEFAULT '',
-                action TEXT NOT NULL DEFAULT '',
-                data TEXT NOT NULL DEFAULT ''
-            )"#
+                "INSERT INTO {alias} (address,goto,domain,description,created,modified,active) VALUES ('support@example.test','user@example.test','example.test','Development alias',{now},{now},1)"
             ),
             format!(
-                r#"CREATE TABLE IF NOT EXISTS {quota} (
-                username TEXT NOT NULL,
-                path TEXT NOT NULL,
-                current INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY (username, path)
-            )"#
+                "INSERT INTO {alias} (address,goto,domain,description,created,modified,active) VALUES ('old-forward@example.test','user@example.test','example.test','Inactive alias for bulk-delete testing',{now},{now},0)"
             ),
             format!(
-                r#"CREATE TABLE IF NOT EXISTS {quota2} (
-                username TEXT PRIMARY KEY,
-                bytes INTEGER NOT NULL DEFAULT 0,
-                messages INTEGER NOT NULL DEFAULT 0
-            )"#
+                "INSERT INTO {alias} (address,goto,domain,description,created,modified,active) VALUES ('postmaster@example.test','admin@example.test','example.test','',{now},{now},1)"
             ),
             format!(
-                r#"CREATE TABLE IF NOT EXISTS {dkim} (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                domain_name TEXT NOT NULL,
-                description TEXT NOT NULL DEFAULT '',
-                selector TEXT NOT NULL DEFAULT 'default',
-                private_key TEXT,
-                public_key TEXT,
-                created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                modified TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )"#
+                "INSERT INTO {alias_domain} (alias_domain,target_domain,description,created,modified,active) VALUES ('alias.example.test','example.test','Development alias domain',{now},{now},1)"
             ),
             format!(
-                r#"CREATE TABLE IF NOT EXISTS {dkim_signing} (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                author TEXT NOT NULL,
-                dkim_id INTEGER NOT NULL,
-                created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                modified TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )"#
+                "INSERT INTO {admin_preferences} (username,pref_key,pref_value) VALUES ('admin@example.test','alias_goto_default','user@example.test')"
             ),
             format!(
-                r#"CREATE TABLE IF NOT EXISTS {totp_exception} (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                ip TEXT NOT NULL,
-                username TEXT,
-                description TEXT NOT NULL DEFAULT ''
-            )"#
-            ),
-            format!(
-                r#"CREATE TABLE IF NOT EXISTS {app_password} (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                username TEXT NOT NULL,
-                description TEXT NOT NULL DEFAULT '',
-                password_hash TEXT NOT NULL
-            )"#
-            ),
-            format!(
-                r#"CREATE TABLE IF NOT EXISTS {admin_preferences} (
-                username TEXT NOT NULL,
-                pref_key TEXT NOT NULL,
-                pref_value TEXT NOT NULL DEFAULT '',
-                PRIMARY KEY (username, pref_key)
-            )"#
-            ),
-            format!(
-                r#"CREATE TABLE IF NOT EXISTS {config_table} (
-                name TEXT PRIMARY KEY,
-                value TEXT NOT NULL DEFAULT ''
-            )"#
+                "INSERT INTO {quota2} (username,bytes,messages) VALUES ('user@example.test',12582912,42)"
             ),
         ];
-
-        for statement in statements {
+        for statement in seeds {
             sqlx::query(&statement).execute(&self.pool).await?;
         }
-
-        sqlx::query(&format!(
-            "INSERT OR IGNORE INTO {domain} (domain,description,aliases,mailboxes,maxquota,quota,transport,backupmx,active,password_expiry,dns_active,dns_checked) VALUES ('example.test','Development mock domain',100,100,1024,10240,'virtual',0,1,90,1,CURRENT_TIMESTAMP)"
-        ))
-        .execute(&self.pool)
-        .await?;
-        sqlx::query(&format!(
-            "INSERT OR IGNORE INTO {admin} (username,password,superadmin,active,email_other) VALUES ('admin@example.test','{{PLAIN}}admin123',1,1,'admin@example.test')"
-        ))
-        .execute(&self.pool)
-        .await?;
-        sqlx::query(&format!(
-            "INSERT OR IGNORE INTO {domain_admins} (username,domain,active) VALUES ('admin@example.test','ALL',1)"
-        ))
-        .execute(&self.pool)
-        .await?;
-        sqlx::query(&format!(
-            "INSERT OR IGNORE INTO {admin} (username,password,superadmin,active,email_other) VALUES ('domain-admin@example.test','{{PLAIN}}domain123',0,1,'domain-admin@example.test')"
-        ))
-        .execute(&self.pool)
-        .await?;
-        sqlx::query(&format!(
-            "INSERT OR IGNORE INTO {domain_admins} (username,domain,active) VALUES ('domain-admin@example.test','example.test',1)"
-        ))
-        .execute(&self.pool)
-        .await?;
-        sqlx::query(&format!(
-            "INSERT OR IGNORE INTO {mailbox} (username,password,name,maildir,quota,local_part,domain,active,smtp_active,email_other) VALUES ('user@example.test','{{PLAIN}}user123','Development User','example.test/user/',104857600,'user','example.test',1,1,'user@example.test')"
-        ))
-        .execute(&self.pool)
-        .await?;
-        sqlx::query(&format!(
-            "INSERT OR IGNORE INTO {alias} (address,goto,domain,description,active) VALUES ('user@example.test','user@example.test','example.test','Mailbox self alias',1)"
-        ))
-        .execute(&self.pool)
-        .await?;
-        sqlx::query(&format!(
-            "INSERT OR IGNORE INTO {alias} (address,goto,domain,description,active) VALUES ('support@example.test','user@example.test','example.test','Development alias',1)"
-        ))
-        .execute(&self.pool)
-        .await?;
-        sqlx::query(&format!(
-            "INSERT OR IGNORE INTO {alias} (address,goto,domain,description,active) VALUES ('old-forward@example.test','user@example.test','example.test','Inactive alias for bulk-delete testing',0)"
-        ))
-        .execute(&self.pool)
-        .await?;
-        sqlx::query(&format!(
-            "INSERT OR IGNORE INTO {alias_domain} (alias_domain,target_domain,description,active) VALUES ('alias.example.test','example.test','Development alias domain',1)"
-        ))
-        .execute(&self.pool)
-        .await?;
-        sqlx::query(&format!(
-            "INSERT OR IGNORE INTO {admin_preferences} (username,pref_key,pref_value) VALUES ('admin@example.test','alias_goto_default','user@example.test')"
-        ))
-        .execute(&self.pool)
-        .await?;
-        sqlx::query(&format!(
-            "INSERT OR IGNORE INTO {quota2} (username,bytes,messages) VALUES ('user@example.test',12582912,42)"
-        ))
-        .execute(&self.pool)
-        .await?;
-
         tracing::info!("development PostfixAdmin mock database is ready");
         Ok(())
     }
@@ -678,6 +464,10 @@ impl Db {
         }))
     }
 
+    /// Domains a (non-global) administrator may manage. Mirrors PostfixAdmin's
+    /// `list_domains_for_admin()`: only assigned domains that are active and
+    /// not backup MX. Global administrators get the raw assignment list (which
+    /// contains `ALL`).
     pub async fn allowed_domains(&self, username: &str) -> AppResult<Vec<String>> {
         let table = self.table(Table::DomainAdmins);
         let sql = self.q(&format!(
@@ -686,6 +476,23 @@ impl Db {
         let rows = sqlx::query(&sql)
             .bind(username)
             .bind(true)
+            .fetch_all(&self.pool)
+            .await?;
+        let assigned: Vec<String> = rows.iter().map(|r| row_string(r, "domain")).collect();
+        if assigned.iter().any(|d| d == "ALL") {
+            return Ok(assigned);
+        }
+        let domain = self.table(Table::Domain);
+        let sql = self.q(&format!(
+            "SELECT d.domain FROM {domain} d INNER JOIN {table} da ON da.domain = d.domain \
+             WHERE da.username = ? AND da.active = ? AND d.active = ? AND d.backupmx = ? \
+             AND d.domain <> 'ALL' ORDER BY d.domain"
+        ));
+        let rows = sqlx::query(&sql)
+            .bind(username)
+            .bind(true)
+            .bind(true)
+            .bind(false)
             .fetch_all(&self.pool)
             .await?;
         Ok(rows.iter().map(|r| row_string(r, "domain")).collect())
@@ -758,6 +565,21 @@ impl Db {
             .await?;
         Ok(())
     }
+}
+
+/// Build a portable `LIKE` pattern (escape character `!`) for a free-text
+/// search term. Use together with `ESCAPE '!'`.
+pub fn like_pattern(term: &str) -> String {
+    let mut out = String::with_capacity(term.len() + 2);
+    out.push('%');
+    for ch in term.trim().to_lowercase().chars() {
+        if matches!(ch, '%' | '_' | '!') {
+            out.push('!');
+        }
+        out.push(ch);
+    }
+    out.push('%');
+    out
 }
 
 pub fn row_string(row: &AnyRow, name: &str) -> String {

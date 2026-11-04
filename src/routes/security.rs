@@ -7,6 +7,7 @@ use crate::{
         AccountKind, AppPasswordInput, AppPasswordSummary, PasswordChangeInput, TotpExceptionInput,
         TotpExceptionSummary,
     },
+    net::ClientIp,
     passwords, routes,
     state::AppState,
 };
@@ -34,11 +35,21 @@ pub struct TotpDisable {
 
 pub async fn change_password(
     State(state): State<Arc<AppState>>,
+    ClientIp(client_ip): ClientIp,
     jar: CookieJar,
     headers: HeaderMap,
     Json(input): Json<PasswordChangeInput>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let s = routes::mutation_session(&state, &jar, &headers)?;
+    let s = routes::mutation_session(&state, &jar, &headers).await?;
+    let attempt_key = format!("pwchange:{}", s.username);
+    if !state.auth.login_allowed(client_ip, &attempt_key) {
+        return Err(AppError::too_many("Too many password change attempts"));
+    }
+    if input.new_password == input.current_password {
+        return Err(AppError::bad_request(
+            "The new password must differ from the current password",
+        ));
+    }
     let (table, col) = account_table(&s);
     let t = state.db.table(table);
     let q = state
@@ -68,6 +79,13 @@ pub async fn change_password(
         .bind(&s.username)
         .execute(state.db.pool())
         .await?;
+    state.auth.clear_attempts(client_ip, &attempt_key);
+    // Sign out every other session of this account.
+    state.auth.revoke_user(
+        s.kind,
+        &s.username,
+        jar.get("pa_session").map(|c| c.value()),
+    );
     if s.kind == AccountKind::User {
         passwords::refresh_mailbox_expiry(&state.config, &state.db, &s.username).await?;
     }
@@ -104,7 +122,7 @@ pub async fn totp_setup(
     jar: CookieJar,
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
-    let s = routes::mutation_session(&state, &jar, &headers)?;
+    let s = routes::mutation_session(&state, &jar, &headers).await?;
     if !state.config.features.totp {
         return Err(AppError::forbidden("TOTP is disabled"));
     }
@@ -129,7 +147,7 @@ pub async fn totp_confirm(
     headers: HeaderMap,
     Json(input): Json<TotpConfirm>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let s = routes::mutation_session(&state, &jar, &headers)?;
+    let s = routes::mutation_session(&state, &jar, &headers).await?;
     if !state.config.features.totp {
         return Err(AppError::forbidden("TOTP is disabled"));
     }
@@ -166,7 +184,7 @@ pub async fn totp_disable(
     headers: HeaderMap,
     Json(input): Json<TotpDisable>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let s = routes::mutation_session(&state, &jar, &headers)?;
+    let s = routes::mutation_session(&state, &jar, &headers).await?;
     verify_current(&state, &s, &input.current_password).await?;
     let (table, col) = account_table(&s);
     let t = state.db.table(table);
@@ -186,7 +204,7 @@ pub async fn list_exceptions(
     State(state): State<Arc<AppState>>,
     jar: CookieJar,
 ) -> AppResult<Json<Vec<TotpExceptionSummary>>> {
-    let s = routes::session(&state, &jar)?;
+    let s = routes::session(&state, &jar).await?;
     if !state.config.features.totp || !state.db.has_table(Table::TotpException).await {
         return Ok(Json(Vec::new()));
     }
@@ -222,7 +240,7 @@ pub async fn add_exception(
     headers: HeaderMap,
     Json(input): Json<TotpExceptionInput>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let s = routes::mutation_session(&state, &jar, &headers)?;
+    let s = routes::mutation_session(&state, &jar, &headers).await?;
     if !state.config.features.totp {
         return Err(AppError::forbidden("TOTP is disabled"));
     }
@@ -261,7 +279,7 @@ pub async fn remove_exception(
     jar: CookieJar,
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
-    let s = routes::mutation_session(&state, &jar, &headers)?;
+    let s = routes::mutation_session(&state, &jar, &headers).await?;
     let t = state.db.table(Table::TotpException);
     let get = state
         .db
@@ -296,7 +314,7 @@ pub async fn list_app_passwords(
     State(state): State<Arc<AppState>>,
     jar: CookieJar,
 ) -> AppResult<Json<Vec<AppPasswordSummary>>> {
-    let s = routes::session(&state, &jar)?;
+    let s = routes::session(&state, &jar).await?;
     if !state.config.features.app_passwords || !state.db.has_table(Table::MailboxAppPassword).await
     {
         return Ok(Json(Vec::new()));
@@ -334,7 +352,7 @@ pub async fn add_app_password(
     headers: HeaderMap,
     Json(input): Json<AppPasswordInput>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let s = routes::mutation_session(&state, &jar, &headers)?;
+    let s = routes::mutation_session(&state, &jar, &headers).await?;
     if s.kind != AccountKind::User {
         return Err(AppError::forbidden(
             "Application passwords are created by mailbox users",
@@ -376,7 +394,7 @@ pub async fn remove_app_password(
     jar: CookieJar,
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
-    let s = routes::mutation_session(&state, &jar, &headers)?;
+    let s = routes::mutation_session(&state, &jar, &headers).await?;
     let t = state.db.table(Table::MailboxAppPassword);
     let q = if s.role.is_global() {
         state.db.q(&format!("DELETE FROM {t} WHERE id=?"))

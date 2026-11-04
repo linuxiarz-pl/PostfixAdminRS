@@ -6,3 +6,6 @@
 .dev
 __pycache__
 *.zip
+.vendor
+.cargo
+.xfer

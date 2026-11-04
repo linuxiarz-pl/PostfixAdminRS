@@ -11,6 +11,7 @@ use axum_extra::extract::cookie::CookieJar;
 use crate::{
     auth::{Session, verify_csrf},
     error::{AppError, AppResult},
+    models::{AccountKind, Role},
     state::AppState,
 };
 
@@ -51,17 +52,30 @@ pub fn router(state: &AppState) -> Router<Arc<AppState>> {
             "/admins/{username}",
             put(admins::update).delete(admins::remove),
         )
+        .route("/admins/{username}/active", post(admins::set_active))
         .route("/domains", get(domains::list).post(domains::create))
         .route(
             "/domains/{domain}",
-            put(domains::update).delete(domains::remove),
+            get(domains::get)
+                .put(domains::update)
+                .delete(domains::remove),
         )
+        .route("/domains/{domain}/active", post(domains::set_active))
         .route("/domains/{domain}/dns-refresh", post(domains::dns_refresh))
         .route("/mailboxes", get(mailboxes::list).post(mailboxes::create))
+        .route("/mailboxes/quota-hint", get(mailboxes::quota_hint))
         .route(
             "/mailboxes/{username}",
-            put(mailboxes::update).delete(mailboxes::remove),
+            get(mailboxes::get)
+                .put(mailboxes::update)
+                .delete(mailboxes::remove),
         )
+        .route("/mailboxes/{username}/active", post(mailboxes::set_active))
+        .route(
+            "/mailboxes/{username}/forwarding",
+            put(mailboxes::set_forwarding),
+        )
+        .route("/account/name", put(mailboxes::set_own_name))
         .route("/aliases", get(aliases::list).post(aliases::create))
         .route(
             "/aliases/delete-inactive/{domain}",
@@ -71,6 +85,7 @@ pub fn router(state: &AppState) -> Router<Arc<AppState>> {
             "/aliases/{address}",
             put(aliases::update).delete(aliases::remove),
         )
+        .route("/aliases/{address}/active", post(aliases::set_active))
         .route(
             "/alias-domains",
             get(aliases::list_domains).post(aliases::create_domain),
@@ -78,6 +93,10 @@ pub fn router(state: &AppState) -> Router<Arc<AppState>> {
         .route(
             "/alias-domains/{domain}",
             put(aliases::update_domain).delete(aliases::remove_domain),
+        )
+        .route(
+            "/alias-domains/{domain}/active",
+            post(aliases::set_domain_active),
         )
         .route("/fetchmail", get(fetchmail::list).post(fetchmail::create))
         .route(
@@ -172,15 +191,63 @@ pub fn router(state: &AppState) -> Router<Arc<AppState>> {
     router.layer(DefaultBodyLimit::max(limit))
 }
 
-pub fn session(state: &AppState, jar: &CookieJar) -> AppResult<Session> {
+pub async fn session(state: &AppState, jar: &CookieJar) -> AppResult<Session> {
     let token = jar
         .get("pa_session")
-        .map(|c| c.value())
+        .map(|c| c.value().to_string())
         .ok_or_else(|| AppError::unauthorized("Login required"))?;
-    state
+    let session = state
         .auth
-        .get_session(token)
-        .ok_or_else(|| AppError::unauthorized("Session expired"))
+        .get_session(&token)
+        .ok_or_else(|| AppError::unauthorized("Session expired"))?;
+    let interval = std::time::Duration::from_secs(state.config.security.session_revalidate_seconds);
+    if session.validated_at.elapsed() < interval {
+        return Ok(session);
+    }
+    revalidate(state, &token, session).await
+}
+
+/// Re-check a session against the database: the account must still exist and
+/// be active, and admin role / domain assignments are refreshed so that
+/// revoked permissions take effect without waiting for logout.
+async fn revalidate(state: &AppState, token: &str, mut session: Session) -> AppResult<Session> {
+    let record = state
+        .db
+        .login_record(session.kind, &session.username)
+        .await?;
+    let Some(record) = record.filter(|r| r.active) else {
+        state.auth.revoke(token);
+        return Err(AppError::unauthorized(
+            "Account is disabled or no longer exists",
+        ));
+    };
+    if session.kind == AccountKind::Admin {
+        let domains = state.db.allowed_domains(&session.username).await?;
+        let role = if record.superadmin || domains.iter().any(|d| d == "ALL") {
+            Role::GlobalAdmin
+        } else {
+            Role::Admin
+        };
+        let domains: Arc<[String]> = domains.into();
+        state.auth.refresh_session(token, role, domains.clone());
+        session.role = role;
+        session.allowed_domains = domains;
+    } else {
+        state
+            .auth
+            .refresh_session(token, session.role, session.allowed_domains.clone());
+    }
+    Ok(session)
+}
+
+/// Domains of a non-global administrator (without the `ALL` marker).
+pub fn scoped_domains(session: &Session) -> Vec<String> {
+    session
+        .allowed_domains
+        .iter()
+        .filter(|d| d.as_str() != "ALL")
+        .cloned()
+        .collect()
 }
 
 pub fn require_writable(state: &AppState) -> AppResult<()> {
@@ -192,12 +259,12 @@ pub fn require_writable(state: &AppState) -> AppResult<()> {
     Ok(())
 }
 
-pub fn mutation_session(
+pub async fn mutation_session(
     state: &AppState,
     jar: &CookieJar,
     headers: &HeaderMap,
 ) -> AppResult<Session> {
-    let session = session(state, jar)?;
+    let session = session(state, jar).await?;
     verify_csrf(
         &session,
         headers.get("x-csrf-token").and_then(|v| v.to_str().ok()),

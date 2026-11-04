@@ -30,7 +30,7 @@ pub async fn list(
     State(state): State<Arc<AppState>>,
     jar: CookieJar,
 ) -> AppResult<Json<Vec<Preference>>> {
-    let session = routes::session(&state, &jar)?;
+    let session = routes::session(&state, &jar).await?;
     session.require_admin()?;
     if !state.db.has_table(Table::AdminPreferences).await {
         return Ok(Json(Vec::new()));
@@ -60,7 +60,7 @@ pub async fn set(
     headers: HeaderMap,
     Json(input): Json<PreferenceInput>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     session.require_admin()?;
     validate_key(&key)?;
     if input.value.len() > 2048 {
@@ -84,7 +84,7 @@ pub async fn remove(
     jar: CookieJar,
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     session.require_admin()?;
     validate_key(&key)?;
     if state.db.has_table(Table::AdminPreferences).await {

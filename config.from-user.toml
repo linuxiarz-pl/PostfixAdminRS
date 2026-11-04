@@ -76,7 +76,8 @@ domain_dns_status_check = 1
 smtp_active_flag = false
 generate_password = true
 show_password = false
-edit_mailbox_name = true
+# PostfixAdmin 4.x master: mailbox users may change their own display name.
+edit_mailbox_name = false
 domain_list_hide_maxquota = false
 domain_list_hide_password_expiry = false
 
@@ -109,6 +110,9 @@ motd_superadmin = ""
 [security]
 session_timeout_minutes = 1440
 cookie_secure = true
+hsts = true
+# nginx on the same host forwards the client address.
+trusted_proxies = ["127.0.0.1", "::1"]
 login_attempts = 8
 login_window_seconds = 300
 request_body_limit_mb = 2

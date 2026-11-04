@@ -1,8 +1,8 @@
-use std::{net::SocketAddr, sync::Arc};
+use std::sync::Arc;
 
 use axum::{
     Json,
-    extract::{ConnectInfo, State},
+    extract::State,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -13,6 +13,7 @@ use crate::{
     auth::verify_totp,
     error::{AppError, AppResult},
     models::{AccountKind, Role},
+    net::ClientIp,
     passwords, routes,
     state::AppState,
 };
@@ -21,12 +22,27 @@ use crate::{
 pub struct LoginInput {
     pub username: String,
     pub password: String,
-    #[serde(default = "admin_kind")]
-    pub kind: AccountKind,
+    /// `admin`, `user` or omitted/`auto` (administrator first, then mailbox).
+    #[serde(default, deserialize_with = "deserialize_kind")]
+    pub kind: Option<AccountKind>,
 }
-fn admin_kind() -> AccountKind {
-    AccountKind::Admin
+
+fn deserialize_kind<'de, D>(deserializer: D) -> Result<Option<AccountKind>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value: Option<String> = Option::deserialize(deserializer)?;
+    Ok(match value.as_deref() {
+        Some("admin") => Some(AccountKind::Admin),
+        Some("user") => Some(AccountKind::User),
+        _ => None,
+    })
 }
+struct ResolvedLogin {
+    kind: AccountKind,
+    password: String,
+}
+
 #[derive(Deserialize)]
 pub struct MfaInput {
     pub challenge: String,
@@ -52,11 +68,12 @@ pub(crate) struct MeResponse {
     csrf: String,
     domains: Vec<String>,
     language: String,
+    totp_enabled: bool,
 }
 
 pub async fn login(
     State(state): State<Arc<AppState>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    ClientIp(client_ip): ClientIp,
     jar: CookieJar,
     Json(input): Json<LoginInput>,
 ) -> AppResult<Response> {
@@ -64,15 +81,30 @@ pub async fn login(
     if username.is_empty() || input.password.is_empty() {
         return Err(AppError::unauthorized("Invalid credentials"));
     }
-    if !state.auth.login_allowed(peer.ip(), &username) {
+    if !state.auth.login_allowed(client_ip, &username) {
         return Err(AppError::too_many("Too many login attempts"));
     }
 
-    let record = state.db.login_record(input.kind, &username).await?;
-    let valid = if let Some(ref record) = record {
-        record.active
+    let candidates = match input.kind {
+        Some(kind) => vec![kind],
+        None => vec![AccountKind::Admin, AccountKind::User],
+    };
+    let mut authenticated = None;
+    let mut any_record = false;
+    for kind in candidates {
+        let Some(record) = state.db.login_record(kind, &username).await? else {
+            continue;
+        };
+        any_record = true;
+        if record.active
             && passwords::verify(&state.config, &input.password, &record.password, &username).await
-    } else {
+        {
+            authenticated = Some((kind, record));
+            break;
+        }
+    }
+    if !any_record {
+        // Equalise timing for unknown accounts.
         let _ = passwords::verify(
             &state.config,
             &input.password,
@@ -80,13 +112,15 @@ pub async fn login(
             &username,
         )
         .await;
-        false
-    };
-    if !valid {
-        return Err(AppError::unauthorized("Invalid credentials"));
     }
-    let record = record.expect("valid implies record");
-    state.auth.clear_attempts(peer.ip(), &username);
+    let Some((kind, record)) = authenticated else {
+        return Err(AppError::unauthorized("Invalid credentials"));
+    };
+    state.auth.clear_attempts(client_ip, &username);
+    let input = ResolvedLogin {
+        kind,
+        password: input.password,
+    };
 
     let domains = if input.kind == AccountKind::Admin {
         state.db.allowed_domains(&username).await?
@@ -114,7 +148,7 @@ pub async fn login(
         && record.totp_secret.as_deref().is_some_and(|s| !s.is_empty())
         && !state
             .db
-            .totp_exception(&peer.ip().to_string(), &username)
+            .totp_exception(&client_ip.to_string(), &username)
             .await
             .unwrap_or(false);
     if needs_mfa {
@@ -123,7 +157,7 @@ pub async fn login(
             input.kind,
             role,
             domains,
-            peer.ip(),
+            client_ip,
             mail_password.clone(),
         );
         return Ok((
@@ -163,13 +197,13 @@ pub async fn login(
 
 pub async fn mfa(
     State(state): State<Arc<AppState>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    ClientIp(client_ip): ClientIp,
     jar: CookieJar,
     Json(input): Json<MfaInput>,
 ) -> AppResult<Response> {
     let pending = state
         .auth
-        .take_pending(&input.challenge, peer.ip())
+        .take_pending(&input.challenge, client_ip)
         .ok_or_else(|| AppError::unauthorized("MFA challenge expired"))?;
     let record = state
         .db
@@ -215,8 +249,15 @@ pub async fn logout(State(state): State<Arc<AppState>>, jar: CookieJar) -> Respo
 }
 
 pub async fn me(State(state): State<Arc<AppState>>, jar: CookieJar) -> AppResult<Json<MeResponse>> {
-    let session = routes::session(&state, &jar)?;
+    let session = routes::session(&state, &jar).await?;
+    let totp_enabled = state
+        .db
+        .login_record(session.kind, &session.username)
+        .await?
+        .and_then(|record| record.totp_secret)
+        .is_some_and(|secret| !secret.is_empty());
     Ok(Json(MeResponse {
+        totp_enabled,
         username: session.username,
         role: session.role,
         kind: session.kind,
@@ -255,7 +296,7 @@ pub struct RecoveryResetInput {
 
 pub async fn recovery_request(
     State(state): State<Arc<AppState>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    ClientIp(client_ip): ClientIp,
     Json(input): Json<RecoveryRequestInput>,
 ) -> AppResult<Json<serde_json::Value>> {
     routes::require_writable(&state)?;
@@ -274,7 +315,7 @@ pub async fn recovery_request(
     }
     if !state
         .auth
-        .login_allowed(peer.ip(), &format!("recovery:{username}"))
+        .login_allowed(client_ip, &format!("recovery:{username}"))
     {
         return Err(AppError::too_many("Too many recovery requests"));
     }
@@ -371,14 +412,14 @@ pub async fn recovery_request(
 
 pub async fn recovery_reset(
     State(state): State<Arc<AppState>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    ClientIp(client_ip): ClientIp,
     Json(input): Json<RecoveryResetInput>,
 ) -> AppResult<Json<serde_json::Value>> {
     routes::require_writable(&state)?;
     let username = input.username.trim().to_ascii_lowercase();
     if !state
         .auth
-        .login_allowed(peer.ip(), &format!("reset:{username}"))
+        .login_allowed(client_ip, &format!("reset:{username}"))
     {
         return Err(AppError::too_many("Too many reset attempts"));
     }
@@ -437,7 +478,7 @@ pub async fn recovery_reset(
     }
     state
         .auth
-        .clear_attempts(peer.ip(), &format!("reset:{username}"));
+        .clear_attempts(client_ip, &format!("reset:{username}"));
     let domain = username.rsplit_once('@').map(|(_, d)| d).unwrap_or("");
     state
         .db

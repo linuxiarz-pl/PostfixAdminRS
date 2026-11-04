@@ -12,7 +12,7 @@ use axum::{
     http::HeaderMap,
 };
 use axum_extra::extract::cookie::CookieJar;
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use std::sync::Arc;
 
 pub async fn get(
@@ -20,7 +20,7 @@ pub async fn get(
     Path(path): Path<String>,
     jar: CookieJar,
 ) -> AppResult<Json<Option<VacationSummary>>> {
-    let session = routes::session(&state, &jar)?;
+    let session = routes::session(&state, &jar).await?;
     let u = validation::email(&path)?;
     authorize(&state, &session, &u, false)?;
     if !state.config.features.vacation || !state.db.has_table(Table::Vacation).await {
@@ -47,7 +47,7 @@ pub async fn set(
     headers: HeaderMap,
     Json(input): Json<VacationInput>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     let u = validation::email(&path)?;
     authorize(&state, &session, &u, true)?;
     if validation::email(&input.email)? != u {
@@ -68,7 +68,11 @@ pub async fn set(
             "Vacation reply interval cannot be negative",
         ));
     }
-    validate_dates(&input.active_from, &input.active_until)?;
+    let (active_from, active_until) = normalize_dates(&input.active_from, &input.active_until)?;
+    let choices = &state.config.defaults.vacation_choice_of_reply;
+    if !choices.is_empty() && !choices.contains(&input.interval_time) {
+        return Err(AppError::bad_request("Unsupported vacation reply interval"));
+    }
 
     let (_, domain) = u.rsplit_once('@').expect("validated email");
     let mailbox = state.db.table(Table::Mailbox);
@@ -96,21 +100,22 @@ pub async fn set(
         .is_some();
 
     let mut tx = state.db.pool().begin().await?;
+    let ts = state.db.ts_param();
     let q = if exists {
         state.db.q(&format!(
-            "UPDATE {t} SET subject=?,body=?,activefrom=?,activeuntil=?,interval_time=?,modified=CURRENT_TIMESTAMP,active=? WHERE email=?"
+            "UPDATE {t} SET subject=?,body=?,activefrom={ts},activeuntil={ts},interval_time=?,modified=CURRENT_TIMESTAMP,active=? WHERE email=?"
         ))
     } else {
         state.db.q(&format!(
-            "INSERT INTO {t} (email,subject,body,activefrom,activeuntil,cache,domain,interval_time,created,modified,active) VALUES (?,?,?,?,?,'',?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,?)"
+            "INSERT INTO {t} (email,subject,body,activefrom,activeuntil,cache,domain,interval_time,created,modified,active) VALUES (?,?,?,{ts},{ts},'',?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,?)"
         ))
     };
     if exists {
         sqlx::query(&q)
             .bind(&input.subject)
             .bind(&input.body)
-            .bind(&input.active_from)
-            .bind(&input.active_until)
+            .bind(&active_from)
+            .bind(&active_until)
             .bind(input.interval_time)
             .bind(input.active)
             .bind(&u)
@@ -121,8 +126,8 @@ pub async fn set(
             .bind(&u)
             .bind(&input.subject)
             .bind(&input.body)
-            .bind(&input.active_from)
-            .bind(&input.active_until)
+            .bind(&active_from)
+            .bind(&active_until)
             .bind(domain)
             .bind(input.interval_time)
             .bind(input.active)
@@ -130,6 +135,12 @@ pub async fn set(
             .await?;
     }
 
+    if input.active && state.db.has_table(Table::VacationNotification).await {
+        // PostfixAdmin clears already sent notifications when going away again.
+        let n = state.db.table(Table::VacationNotification);
+        let q = state.db.q(&format!("DELETE FROM {n} WHERE on_vacation=?"));
+        sqlx::query(&q).bind(&u).execute(&mut *tx).await?;
+    }
     sync_vacation_alias(
         &state,
         &mut tx,
@@ -165,7 +176,7 @@ pub async fn remove(
     jar: CookieJar,
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     let u = validation::email(&path)?;
     authorize(&state, &session, &u, true)?;
     let (_, domain) = u.rsplit_once('@').expect("validated email");
@@ -176,13 +187,18 @@ pub async fn remove(
 
     let mut tx = state.db.pool().begin().await?;
     let t = state.db.table(Table::Vacation);
-    let q = state.db.q(&format!("DELETE FROM {t} WHERE email=?"));
-    sqlx::query(&q).bind(&u).execute(&mut *tx).await?;
+    // PostfixAdmin keeps the message and only deactivates it ("coming back").
+    let q = state.db.q(&format!(
+        "UPDATE {t} SET active=?,modified=CURRENT_TIMESTAMP WHERE email=?"
+    ));
+    sqlx::query(&q)
+        .bind(false)
+        .bind(&u)
+        .execute(&mut *tx)
+        .await?;
     if has_notifications {
         let n = state.db.table(Table::VacationNotification);
-        let q = state
-            .db
-            .q(&format!("DELETE FROM {n} WHERE on_vacation=?"));
+        let q = state.db.q(&format!("DELETE FROM {n} WHERE on_vacation=?"));
         sqlx::query(&q).bind(&u).execute(&mut *tx).await?;
     }
     sync_vacation_alias(
@@ -284,17 +300,40 @@ fn vacation_address(email: &str, vacation_domain: &str) -> String {
     format!("{}@{}", email.replace('@', "#"), vacation_domain)
 }
 
-fn validate_dates(active_from: &str, active_until: &str) -> AppResult<()> {
-    let from = NaiveDate::parse_from_str(active_from, "%Y-%m-%d")
-        .map_err(|_| AppError::bad_request("Invalid vacation start date"))?;
-    let until = NaiveDate::parse_from_str(active_until, "%Y-%m-%d")
-        .map_err(|_| AppError::bad_request("Invalid vacation end date"))?;
+/// Accepts `YYYY-MM-DD`, `YYYY-MM-DD HH:MM[:SS]` or `YYYY-MM-DDTHH:MM[:SS]` and
+/// returns the normalised `YYYY-MM-DD HH:MM:SS` values PostfixAdmin stores.
+fn normalize_dates(active_from: &str, active_until: &str) -> AppResult<(String, String)> {
+    fn parse(value: &str, end_of_day: bool, label: &str) -> AppResult<NaiveDateTime> {
+        let value = value.trim().replace('T', " ");
+        if let Ok(date) = NaiveDate::parse_from_str(&value, "%Y-%m-%d") {
+            let time = if end_of_day {
+                NaiveTime::from_hms_opt(23, 59, 59)
+            } else {
+                NaiveTime::from_hms_opt(0, 0, 0)
+            }
+            .expect("valid time");
+            return Ok(date.and_time(time));
+        }
+        for format in ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"] {
+            if let Ok(value) = NaiveDateTime::parse_from_str(&value, format) {
+                return Ok(value);
+            }
+        }
+        Err(AppError::bad_request(format!(
+            "Invalid vacation {label} date"
+        )))
+    }
+    let from = parse(active_from, false, "start")?;
+    let until = parse(active_until, true, "end")?;
     if until < from {
         return Err(AppError::bad_request(
             "Vacation end date cannot be before start date",
         ));
     }
-    Ok(())
+    Ok((
+        from.format("%Y-%m-%d %H:%M:%S").to_string(),
+        until.format("%Y-%m-%d %H:%M:%S").to_string(),
+    ))
 }
 
 fn authorize(state: &AppState, s: &crate::auth::Session, u: &str, write: bool) -> AppResult<()> {
@@ -345,7 +384,19 @@ mod tests {
 
     #[test]
     fn rejects_reversed_vacation_dates() {
-        assert!(validate_dates("2026-11-10", "2026-11-09").is_err());
-        assert!(validate_dates("2026-11-09", "2026-11-10").is_ok());
+        assert!(normalize_dates("2026-11-10", "2026-11-09").is_err());
+        assert_eq!(
+            normalize_dates("2026-11-09", "2026-11-10").unwrap(),
+            (
+                "2026-11-09 00:00:00".to_string(),
+                "2026-11-10 23:59:59".to_string()
+            )
+        );
+        assert_eq!(
+            normalize_dates("2026-11-09T08:30", "2026-11-09 17:00:00")
+                .unwrap()
+                .0,
+            "2026-11-09 08:30:00"
+        );
     }
 }

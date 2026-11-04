@@ -19,7 +19,7 @@ pub async fn send(
     headers: HeaderMap,
     Json(input): Json<SendMailInput>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     session.require_admin()?;
     if !state.config.features.sendmail {
         return Err(AppError::forbidden("Send mail is disabled"));
@@ -58,7 +58,7 @@ pub async fn broadcast(
     headers: HeaderMap,
     Json(input): Json<BroadcastInput>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     session.require_admin()?;
     if !state.config.features.sendmail {
         return Err(AppError::forbidden("Broadcast mail is disabled"));

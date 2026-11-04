@@ -110,12 +110,12 @@ async fn connect(state: &AppState, session: &crate::auth::Session) -> AppResult<
         .map_err(map_error)
 }
 
-fn mutation_session(
+async fn mutation_session(
     state: &AppState,
     jar: &CookieJar,
     headers: &HeaderMap,
 ) -> AppResult<crate::auth::Session> {
-    let session = routes::session(state, jar)?;
+    let session = routes::session(state, jar).await?;
     verify_csrf(
         &session,
         headers
@@ -132,7 +132,7 @@ pub async fn status(
     State(state): State<Arc<AppState>>,
     jar: CookieJar,
 ) -> AppResult<Json<StatusResponse>> {
-    let session = routes::session(&state, &jar)?;
+    let session = routes::session(&state, &jar).await?;
     let mut client = connect(&state, &session).await?;
     let capabilities = client.capabilities().clone();
     client.logout().await;
@@ -151,7 +151,7 @@ pub async fn list_scripts(
     State(state): State<Arc<AppState>>,
     jar: CookieJar,
 ) -> AppResult<Json<ScriptsResponse>> {
-    let session = routes::session(&state, &jar)?;
+    let session = routes::session(&state, &jar).await?;
     let mut client = connect(&state, &session).await?;
     let scripts = client.list_scripts().await.map_err(map_error)?;
     client.logout().await;
@@ -163,7 +163,7 @@ pub async fn get_script(
     Path(name): Path<String>,
     jar: CookieJar,
 ) -> AppResult<Json<ScriptResponse>> {
-    let session = routes::session(&state, &jar)?;
+    let session = routes::session(&state, &jar).await?;
     let mut client = connect(&state, &session).await?;
     let content = client.get_script(&name).await.map_err(map_error)?;
     client.logout().await;
@@ -175,7 +175,7 @@ pub async fn check_script(
     jar: CookieJar,
     Json(body): Json<ScriptBody>,
 ) -> AppResult<Json<ValidationResponse>> {
-    let session = routes::session(&state, &jar)?;
+    let session = routes::session(&state, &jar).await?;
     let mut client = connect(&state, &session).await?;
     let result = client.check_script(&body.content).await;
     client.logout().await;
@@ -202,7 +202,7 @@ pub async fn put_script(
     headers: HeaderMap,
     Json(body): Json<ScriptBody>,
 ) -> AppResult<Json<ActionResponse>> {
-    let session = mutation_session(&state, &jar, &headers)?;
+    let session = mutation_session(&state, &jar, &headers).await?;
     let mut client = connect(&state, &session).await?;
     let warning = client
         .put_script(&name, &body.content)
@@ -218,7 +218,7 @@ pub async fn activate_script(
     jar: CookieJar,
     headers: HeaderMap,
 ) -> AppResult<Json<ActionResponse>> {
-    let session = mutation_session(&state, &jar, &headers)?;
+    let session = mutation_session(&state, &jar, &headers).await?;
     let mut client = connect(&state, &session).await?;
     client
         .activate_script(Some(&name))
@@ -236,7 +236,7 @@ pub async fn deactivate_script(
     jar: CookieJar,
     headers: HeaderMap,
 ) -> AppResult<Json<ActionResponse>> {
-    let session = mutation_session(&state, &jar, &headers)?;
+    let session = mutation_session(&state, &jar, &headers).await?;
     let mut client = connect(&state, &session).await?;
     client.activate_script(None).await.map_err(map_error)?;
     client.logout().await;
@@ -252,7 +252,7 @@ pub async fn delete_script(
     jar: CookieJar,
     headers: HeaderMap,
 ) -> AppResult<Json<ActionResponse>> {
-    let session = mutation_session(&state, &jar, &headers)?;
+    let session = mutation_session(&state, &jar, &headers).await?;
     let mut client = connect(&state, &session).await?;
     client.delete_script(&name).await.map_err(map_error)?;
     client.logout().await;
@@ -269,7 +269,7 @@ pub async fn rename_script(
     headers: HeaderMap,
     Json(body): Json<RenameBody>,
 ) -> AppResult<Json<ActionResponse>> {
-    let session = mutation_session(&state, &jar, &headers)?;
+    let session = mutation_session(&state, &jar, &headers).await?;
     let mut client = connect(&state, &session).await?;
     client
         .rename_script(&name, &body.new_name)

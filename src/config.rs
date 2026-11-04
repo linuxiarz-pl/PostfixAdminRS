@@ -476,7 +476,7 @@ pub struct FeatureConfig {
     #[serde(default)]
     pub show_password: bool,
     #[serde(default)]
-    pub edit_mailbox_name: bool,
+    pub edit_mailbox_name: NamePolicy,
     #[serde(default)]
     pub domain_list_hide_maxquota: bool,
     #[serde(default)]
@@ -524,9 +524,27 @@ impl Default for FeatureConfig {
             smtp_active_flag: false,
             generate_password: false,
             show_password: false,
-            edit_mailbox_name: false,
+            edit_mailbox_name: NamePolicy::Enabled(false),
             domain_list_hide_maxquota: false,
             domain_list_hide_password_expiry: false,
+        }
+    }
+}
+
+/// `edit_mailbox_name`: `false` (default), `true` (all domains) or a list of
+/// domains whose mailbox users may change their own display name.
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(untagged)]
+pub enum NamePolicy {
+    Enabled(bool),
+    Domains(Vec<String>),
+}
+
+impl NamePolicy {
+    pub fn allows(&self, domain: &str) -> bool {
+        match self {
+            Self::Enabled(value) => *value,
+            Self::Domains(list) => list.iter().any(|d| d.eq_ignore_ascii_case(domain)),
         }
     }
 }
@@ -568,6 +586,10 @@ pub struct DefaultsConfig {
     pub transport_options: Vec<String>,
     #[serde(default = "default_vacation_domain")]
     pub vacation_domain: String,
+    /// Allowed reply intervals in seconds (`vacation_choice_of_reply`):
+    /// 0 = reply once, 1 = every mail, 604800 = once per week.
+    #[serde(default = "default_vacation_choices")]
+    pub vacation_choice_of_reply: Vec<i64>,
     #[serde(default = "default_alias_map")]
     pub default_aliases: BTreeMap<String, String>,
     #[serde(default = "default_welcome")]
@@ -584,6 +606,9 @@ pub struct DefaultsConfig {
     pub motd_admin: String,
     #[serde(default)]
     pub motd_superadmin: String,
+}
+fn default_vacation_choices() -> Vec<i64> {
+    vec![0, 604_800]
 }
 fn default_transport_options() -> Vec<String> {
     vec!["virtual".into(), "local".into(), "relay".into()]
@@ -627,6 +652,7 @@ impl Default for DefaultsConfig {
             transport_default: default_transport(),
             transport_options: default_transport_options(),
             vacation_domain: default_vacation_domain(),
+            vacation_choice_of_reply: default_vacation_choices(),
             default_aliases: default_alias_map(),
             welcome_text: default_welcome(),
             recipient_delimiter: String::new(),
@@ -655,6 +681,22 @@ pub struct SecurityConfig {
     pub allow_legacy_shell_hooks: bool,
     #[serde(default)]
     pub allow_unsafe_alias_destinations: bool,
+    /// Reverse proxies (IP addresses or CIDR ranges) whose `X-Forwarded-For` /
+    /// `X-Real-IP` headers are trusted to carry the real client address. Without
+    /// this, every request behind nginx appears to come from 127.0.0.1 and the
+    /// login rate limit / TOTP exceptions cannot work per client.
+    #[serde(default)]
+    pub trusted_proxies: Vec<String>,
+    /// Send `Strict-Transport-Security` (only enable when served over HTTPS).
+    #[serde(default)]
+    pub hsts: bool,
+    /// How often (seconds) an active session is re-checked against the database
+    /// (account still active, admin role and domain assignments unchanged).
+    #[serde(default = "default_revalidate")]
+    pub session_revalidate_seconds: u64,
+}
+fn default_revalidate() -> u64 {
+    30
 }
 impl Default for SecurityConfig {
     fn default() -> Self {
@@ -666,6 +708,9 @@ impl Default for SecurityConfig {
             request_body_limit_mb: 2,
             allow_legacy_shell_hooks: false,
             allow_unsafe_alias_destinations: false,
+            trusted_proxies: Vec::new(),
+            hsts: false,
+            session_revalidate_seconds: default_revalidate(),
         }
     }
 }
@@ -865,6 +910,18 @@ impl AppConfig {
                     "database.dev_mock requires database.backend = sqlite",
                 ));
             }
+        }
+        for proxy in &self.security.trusted_proxies {
+            if crate::net::parse_cidr(proxy).is_none() {
+                return Err(AppError::config(format!(
+                    "security.trusted_proxies contains an invalid IP/CIDR: {proxy}"
+                )));
+            }
+        }
+        if self.environment == "production" && !self.security.cookie_secure {
+            tracing::warn!(
+                "security.cookie_secure=false in production: session cookies will be sent over plain HTTP"
+            );
         }
         if self.security.session_timeout_minutes == 0 || self.security.login_attempts == 0 {
             return Err(AppError::config(
@@ -1097,5 +1154,11 @@ impl AppConfig {
                 ))
             }
         }
+    }
+}
+
+impl Default for NamePolicy {
+    fn default() -> Self {
+        Self::Enabled(false)
     }
 }

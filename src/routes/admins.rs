@@ -20,7 +20,7 @@ pub async fn list(
     State(state): State<Arc<AppState>>,
     jar: CookieJar,
 ) -> AppResult<Json<Vec<AdminSummary>>> {
-    let session = routes::session(&state, &jar)?;
+    let session = routes::session(&state, &jar).await?;
     session.require_global()?;
     let admin = state.db.table(Table::Admin);
     let da = state.db.table(Table::DomainAdmins);
@@ -58,10 +58,12 @@ pub async fn list(
             .await?
             .iter()
             .map(|r| row_string(r, "domain"))
-            .collect();
+            .collect::<Vec<_>>();
+        let has_all = domains.iter().any(|d| d == "ALL");
+        let domains = domains.into_iter().filter(|d| d != "ALL").collect();
         result.push(AdminSummary {
             username,
-            superadmin: row_bool(&row, "superadmin"),
+            superadmin: row_bool(&row, "superadmin") || has_all,
             active: row_bool(&row, "active"),
             phone: row_string(&row, "phone"),
             email_other: row_string(&row, "email_other"),
@@ -78,7 +80,7 @@ pub async fn create(
     headers: HeaderMap,
     Json(mut input): Json<AdminInput>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     session.require_global()?;
     input.username = validation::resolvable_email(&state.config, &input.username).await?;
     let password = input
@@ -158,7 +160,7 @@ pub async fn update(
     headers: HeaderMap,
     Json(mut input): Json<AdminInput>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     session.require_global()?;
     let username = validation::email(&path_user)?;
     input.username = validation::email(&input.username)?;
@@ -168,6 +170,11 @@ pub async fn update(
         ));
     }
     validate_domains(&state, &input.domains, input.superadmin).await?;
+    if username.eq_ignore_ascii_case(&session.username) && (!input.active || !input.superadmin) {
+        return Err(AppError::conflict(
+            "You cannot deactivate yourself or remove your own global administrator role",
+        ));
+    }
     let admin = state.db.table(Table::Admin);
     let exists = state
         .db
@@ -182,7 +189,8 @@ pub async fn update(
     }
     let has_phone = state.db.has_column(Table::Admin, "phone").await?;
     let has_other = state.db.has_column(Table::Admin, "email_other").await?;
-    let new_hash = if let Some(password) = input.password.as_deref() {
+    let password_changed = input.password.as_deref().is_some_and(|p| !p.is_empty());
+    let new_hash = if let Some(password) = input.password.as_deref().filter(|p| !p.is_empty()) {
         Some(passwords::hash(&state.config, password, &username).await?)
     } else {
         None
@@ -217,6 +225,11 @@ pub async fn update(
     }
     q.bind(&username).execute(state.db.pool()).await?;
     sync_domains(&state, &username, &input.domains, input.superadmin).await?;
+    if password_changed || !input.active {
+        state
+            .auth
+            .revoke_user(crate::models::AccountKind::Admin, &username, None);
+    }
     state
         .db
         .log(
@@ -236,7 +249,7 @@ pub async fn remove(
     jar: CookieJar,
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     session.require_global()?;
     let username = validation::email(&path_user)?;
     if username.eq_ignore_ascii_case(&session.username) {
@@ -261,6 +274,17 @@ pub async fn remove(
     {
         return Err(AppError::not_found("Administrator not found"));
     }
+    if state.db.has_table(Table::AdminPreferences).await {
+        let prefs = state.db.table(Table::AdminPreferences);
+        let sql = state.db.q(&format!("DELETE FROM {prefs} WHERE username=?"));
+        sqlx::query(&sql)
+            .bind(&username)
+            .execute(state.db.pool())
+            .await?;
+    }
+    state
+        .auth
+        .revoke_user(crate::models::AccountKind::Admin, &username, None);
     state
         .db
         .log(
@@ -274,16 +298,15 @@ pub async fn remove(
     Ok(Json(serde_json::json!({"ok":true})))
 }
 
-async fn validate_domains(state: &AppState, domains: &[String], superadmin: bool) -> AppResult<()> {
-    if superadmin {
-        return Ok(());
-    }
+async fn validate_domains(
+    state: &AppState,
+    domains: &[String],
+    _superadmin: bool,
+) -> AppResult<()> {
     let table = state.db.table(Table::Domain);
     for raw in domains {
-        if raw == "ALL" {
-            return Err(AppError::bad_request(
-                "ALL can only be assigned to a global administrator",
-            ));
+        if raw.eq_ignore_ascii_case("ALL") {
+            continue;
         }
         let domain = validation::domain(raw)?;
         let sql = state
@@ -309,15 +332,18 @@ async fn sync_domains(
 ) -> AppResult<()> {
     let table = state.db.table(Table::DomainAdmins);
     let sql = state.db.q(&format!("DELETE FROM {table} WHERE username=?"));
-    sqlx::query(&sql)
-        .bind(username)
-        .execute(state.db.pool())
-        .await?;
-    let assigned: Vec<String> = if superadmin {
-        vec!["ALL".into()]
-    } else {
-        domains.iter().map(|d| d.to_ascii_lowercase()).collect()
-    };
+    let mut tx = state.db.pool().begin().await?;
+    sqlx::query(&sql).bind(username).execute(&mut *tx).await?;
+    let mut assigned: Vec<String> = domains
+        .iter()
+        .map(|d| d.trim().to_ascii_lowercase())
+        .filter(|d| !d.is_empty() && d != "all")
+        .collect();
+    assigned.sort();
+    assigned.dedup();
+    if superadmin {
+        assigned.push("ALL".into());
+    }
     for domain in assigned {
         let sql = state.db.q(&format!(
             "INSERT INTO {table} (username,domain,created,active) VALUES (?,?,CURRENT_TIMESTAMP,?)"
@@ -326,8 +352,60 @@ async fn sync_domains(
             .bind(username)
             .bind(domain)
             .bind(true)
-            .execute(state.db.pool())
+            .execute(&mut *tx)
             .await?;
     }
+    tx.commit().await?;
     Ok(())
+}
+
+#[derive(serde::Deserialize)]
+pub struct ActiveInput {
+    pub active: bool,
+}
+
+/// `editactive.php?table=admin`
+pub async fn set_active(
+    State(state): State<Arc<AppState>>,
+    Path(path_user): Path<String>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Json(input): Json<ActiveInput>,
+) -> AppResult<Json<serde_json::Value>> {
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
+    session.require_global()?;
+    let username = validation::email(&path_user)?;
+    if username.eq_ignore_ascii_case(&session.username) && !input.active {
+        return Err(AppError::conflict("You cannot deactivate yourself"));
+    }
+    let admin = state.db.table(Table::Admin);
+    let sql = state.db.q(&format!(
+        "UPDATE {admin} SET active=?,modified=CURRENT_TIMESTAMP WHERE username=?"
+    ));
+    if sqlx::query(&sql)
+        .bind(input.active)
+        .bind(&username)
+        .execute(state.db.pool())
+        .await?
+        .rows_affected()
+        == 0
+    {
+        return Err(AppError::not_found("Administrator not found"));
+    }
+    if !input.active {
+        state
+            .auth
+            .revoke_user(crate::models::AccountKind::Admin, &username, None);
+    }
+    state
+        .db
+        .log(
+            &state.config,
+            &session.username,
+            "",
+            "edit_admin",
+            &username,
+        )
+        .await;
+    Ok(Json(serde_json::json!({"ok":true})))
 }

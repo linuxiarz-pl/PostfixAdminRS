@@ -183,7 +183,7 @@ pub async fn list(
     State(state): State<Arc<AppState>>,
     jar: CookieJar,
 ) -> AppResult<Json<RspamdDkimStatus>> {
-    let session = routes::session(&state, &jar)?;
+    let session = routes::session(&state, &jar).await?;
     session.require_admin()?;
     require_enabled(&state.config.rspamd_dkim)?;
     let cfg = &state.config.rspamd_dkim;
@@ -265,7 +265,7 @@ pub async fn configure(
     jar: CookieJar,
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     session.require_global()?;
     require_enabled(&state.config.rspamd_dkim)?;
     ensure_managed_config(&state.config.rspamd_dkim).await?;
@@ -282,7 +282,7 @@ pub async fn generate(
     headers: HeaderMap,
     Json(mut input): Json<GenerateInput>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     session.require_admin()?;
     let cfg = &state.config.rspamd_dkim;
     require_enabled(cfg)?;
@@ -367,7 +367,11 @@ pub async fn generate(
         if had_dns {
             let _ = fs::rename(&backup_dns, &dns_path).await;
         }
-        return Err(rspamd_io("activate generated private key", &final_path, error));
+        return Err(rspamd_io(
+            "activate generated private key",
+            &final_path,
+            error,
+        ));
     }
     if let Err(error) = atomic_write(
         &dns_path,
@@ -443,7 +447,7 @@ pub async fn adopt(
     headers: HeaderMap,
     Json(mut input): Json<AdoptInput>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     session.require_admin()?;
     let cfg = &state.config.rspamd_dkim;
     require_enabled(cfg)?;
@@ -493,7 +497,7 @@ pub async fn unmap(
     jar: CookieJar,
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     session.require_admin()?;
     let cfg = &state.config.rspamd_dkim;
     require_enabled(cfg)?;
@@ -528,7 +532,7 @@ pub async fn purge(
     headers: HeaderMap,
     Json(input): Json<ActionInput>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     session.require_admin()?;
     let cfg = &state.config.rspamd_dkim;
     require_enabled(cfg)?;
@@ -569,7 +573,7 @@ pub async fn import_legacy_domain_blocks(
     headers: HeaderMap,
     Json(input): Json<ActionInput>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     session.require_global()?;
     let cfg = &state.config.rspamd_dkim;
     require_enabled(cfg)?;
@@ -723,7 +727,7 @@ pub async fn test_config(
     State(state): State<Arc<AppState>>,
     jar: CookieJar,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::session(&state, &jar)?;
+    let session = routes::session(&state, &jar).await?;
     session.require_global()?;
     let cfg = &state.config.rspamd_dkim;
     require_enabled(cfg)?;
@@ -736,7 +740,7 @@ pub async fn reload(
     jar: CookieJar,
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
-    let session = routes::mutation_session(&state, &jar, &headers)?;
+    let session = routes::mutation_session(&state, &jar, &headers).await?;
     session.require_global()?;
     let cfg = &state.config.rspamd_dkim;
     require_enabled(cfg)?;
@@ -1138,9 +1142,9 @@ async fn generate_key(
         let fake = format!(
             "-----BEGIN PRIVATE KEY-----\nPOSTFIXADMIN-RS-DEV-MOCK-{domain}-{selector}\n-----END PRIVATE KEY-----\n"
         );
-        fs::write(private_path, fake)
-            .await
-            .map_err(|error| rspamd_io("write development mock private key", private_path, error))?;
+        fs::write(private_path, fake).await.map_err(|error| {
+            rspamd_io("write development mock private key", private_path, error)
+        })?;
         return Ok(format!(
             "{selector}._domainkey.{domain}. IN TXT \"v=DKIM1; k=rsa; p=DEV-MOCK-NOT-FOR-PRODUCTION\""
         ));
@@ -1186,7 +1190,9 @@ async fn generate_key(
     let metadata = match fs::metadata(private_path).await {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(AppError::config("rspamadm did not create the private key file"));
+            return Err(AppError::config(
+                "rspamadm did not create the private key file",
+            ));
         }
         Err(error) => return Err(rspamd_io("stat generated private key", private_path, error)),
     };
@@ -1247,7 +1253,9 @@ async fn reload_rspamd(cfg: &RspamdDkimConfig) -> AppResult<String> {
     )
     .await
     .map_err(|_| AppError::config("Rspamd reload command timed out"))?
-    .map_err(|error| AppError::config(format!("Failed to execute Rspamd reload command: {error}")))?;
+    .map_err(|error| {
+        AppError::config(format!("Failed to execute Rspamd reload command: {error}"))
+    })?;
     if !output.status.success() {
         return Err(AppError::config(format!(
             "Rspamd reload failed: {}",
@@ -1283,7 +1291,13 @@ async fn remove_managed_key_file(cfg: &RspamdDkimConfig, path: &Path) -> AppResu
     let key_dir = match fs::canonicalize(&cfg.key_dir).await {
         Ok(value) => value,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(rspamd_io("canonicalize key directory", Path::new(&cfg.key_dir), error)),
+        Err(error) => {
+            return Err(rspamd_io(
+                "canonicalize key directory",
+                Path::new(&cfg.key_dir),
+                error,
+            ));
+        }
     };
     let key = match fs::canonicalize(path).await {
         Ok(value) => value,

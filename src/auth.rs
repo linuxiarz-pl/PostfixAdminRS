@@ -88,6 +88,10 @@ pub struct AuthStore {
     sessions: Arc<DashMap<String, Session>>,
     pending: Arc<DashMap<String, PendingLogin>>,
     attempts: Arc<DashMap<String, VecDeque<Instant>>>,
+    /// Wrong TOTP codes per account, regardless of the client address.
+    mfa_failures: Arc<DashMap<String, VecDeque<Instant>>>,
+    /// Last accepted TOTP time step per account (replay protection).
+    used_totp: Arc<DashMap<String, u64>>,
     timeout: Duration,
     login_window: Duration,
     max_attempts: usize,
@@ -95,15 +99,24 @@ pub struct AuthStore {
 
 impl AuthStore {
     pub fn new(config: &AppConfig) -> Self {
+        let security = &config.security;
+        Self::with_limits(
+            Duration::from_secs(security.session_timeout_minutes.saturating_mul(60)),
+            Duration::from_secs(security.login_window_seconds),
+            security.login_attempts,
+        )
+    }
+
+    fn with_limits(timeout: Duration, login_window: Duration, max_attempts: usize) -> Self {
         Self {
             sessions: Arc::new(DashMap::new()),
             pending: Arc::new(DashMap::new()),
             attempts: Arc::new(DashMap::new()),
-            timeout: Duration::from_secs(
-                config.security.session_timeout_minutes.saturating_mul(60),
-            ),
-            login_window: Duration::from_secs(config.security.login_window_seconds),
-            max_attempts: config.security.login_attempts,
+            mfa_failures: Arc::new(DashMap::new()),
+            used_totp: Arc::new(DashMap::new()),
+            timeout,
+            login_window,
+            max_attempts,
         }
     }
 
@@ -148,6 +161,9 @@ impl AuthStore {
                 || session.kind != kind
                 || !session.username.eq_ignore_ascii_case(username)
         });
+        self.pending.retain(|_, pending| {
+            pending.kind != kind || !pending.username.eq_ignore_ascii_case(username)
+        });
     }
 
     /// Drop expired sessions, MFA challenges and stale rate-limit buckets.
@@ -155,16 +171,12 @@ impl AuthStore {
         let now = Instant::now();
         self.sessions.retain(|_, session| session.expires_at > now);
         self.pending.retain(|_, pending| pending.expires_at > now);
-        let window = self.login_window;
-        self.attempts.retain(|_, attempts| {
-            while attempts
-                .front()
-                .is_some_and(|t| now.duration_since(*t) > window)
-            {
-                attempts.pop_front();
-            }
-            !attempts.is_empty()
-        });
+        self.attempts
+            .retain(|_, attempts| !drop_old(attempts, now, self.login_window).is_empty());
+        self.mfa_failures
+            .retain(|_, attempts| !drop_old(attempts, now, MFA_WINDOW).is_empty());
+        let oldest = current_totp_step().saturating_sub(2);
+        self.used_totp.retain(|_, step| *step >= oldest);
     }
 
     pub fn get_session(&self, token: &str) -> Option<Session> {
@@ -224,25 +236,104 @@ impl AuthStore {
 
     pub fn login_allowed(&self, ip: IpAddr, username: &str) -> bool {
         let now = Instant::now();
-        let key = format!("{ip}|{}", username.to_ascii_lowercase());
-        let mut entry = self.attempts.entry(key).or_default();
-        while entry
-            .front()
-            .is_some_and(|t| now.duration_since(*t) > self.login_window)
-        {
-            entry.pop_front();
-        }
-        if entry.len() >= self.max_attempts {
+        let mut entry = self.attempts.entry(attempt_key(ip, username)).or_default();
+        if drop_old(&mut entry, now, self.login_window).len() >= self.max_attempts {
             return false;
         }
         entry.push_back(now);
         true
     }
 
-    pub fn clear_attempts(&self, ip: IpAddr, username: &str) {
+    /// Whether this client network may still try any login at all. Counts only
+    /// failures, over all account names. Loopback is exempt: it means a reverse
+    /// proxy missing from `trusted_proxies`, where one client would lock out all.
+    pub fn client_allowed(&self, ip: IpAddr) -> bool {
+        if ip.is_loopback() {
+            return true;
+        }
         self.attempts
-            .remove(&format!("{ip}|{}", username.to_ascii_lowercase()));
+            .get_mut(&client_network(ip))
+            .is_none_or(|mut entry| {
+                drop_old(&mut entry, Instant::now(), self.login_window).len()
+                    < self.max_attempts.saturating_mul(CLIENT_LIMIT_FACTOR)
+            })
     }
+
+    pub fn record_client_failure(&self, ip: IpAddr) {
+        if !ip.is_loopback() {
+            self.attempts
+                .entry(client_network(ip))
+                .or_default()
+                .push_back(Instant::now());
+        }
+    }
+
+    /// Check a TOTP code with a per-account failure limit; every code works once.
+    pub fn check_totp(
+        &self,
+        kind: AccountKind,
+        username: &str,
+        secret: &str,
+        code: &str,
+    ) -> AppResult<()> {
+        let key = account_key(kind, username);
+        let now = Instant::now();
+        let mut failures = self.mfa_failures.entry(key.clone()).or_default();
+        if drop_old(&mut failures, now, MFA_WINDOW).len() >= self.max_attempts {
+            return Err(AppError::too_many("Too many wrong two-factor codes"));
+        }
+        if let Some(step) = totp_step(secret, code) {
+            let mut last = self.used_totp.entry(key).or_insert(0);
+            if step > *last {
+                *last = step;
+                failures.clear();
+                return Ok(());
+            }
+        }
+        failures.push_back(now);
+        Err(AppError::unauthorized("Invalid TOTP code"))
+    }
+
+    pub fn clear_attempts(&self, ip: IpAddr, username: &str) {
+        self.attempts.remove(&attempt_key(ip, username));
+    }
+}
+
+const MFA_WINDOW: Duration = Duration::from_secs(1800);
+/// Failed logins allowed per client network, as a multiple of `login_attempts`.
+const CLIENT_LIMIT_FACTOR: usize = 5;
+
+fn drop_old(
+    attempts: &mut VecDeque<Instant>,
+    now: Instant,
+    window: Duration,
+) -> &VecDeque<Instant> {
+    while attempts
+        .front()
+        .is_some_and(|t| now.duration_since(*t) > window)
+    {
+        attempts.pop_front();
+    }
+    attempts
+}
+
+/// One IPv6 client usually owns a whole /64, so it is limited as one network.
+fn client_network(ip: IpAddr) -> String {
+    match ip {
+        IpAddr::V4(_) => ip.to_string(),
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+    }
+}
+
+fn attempt_key(ip: IpAddr, username: &str) -> String {
+    format!("{}|{}", client_network(ip), username.to_ascii_lowercase())
+}
+
+fn account_key(kind: AccountKind, username: &str) -> String {
+    format!("{kind:?}|{}", username.to_ascii_lowercase())
 }
 
 pub fn verify_csrf(session: &Session, provided: Option<&str>) -> AppResult<()> {
@@ -259,28 +350,25 @@ pub fn verify_csrf(session: &Session, provided: Option<&str>) -> AppResult<()> {
 }
 
 pub fn verify_totp(secret: &str, code: &str) -> bool {
+    totp_step(secret, code).is_some()
+}
+
+fn current_totp_step() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |v| v.as_secs() / 30)
+}
+
+/// The time step a valid code belongs to.
+fn totp_step(secret: &str, code: &str) -> Option<u64> {
     if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
-        return false;
+        return None;
     }
     let normalized = secret.trim().replace([' ', '-'], "").to_ascii_uppercase();
-    let Ok(key) = BASE32_NOPAD.decode(normalized.as_bytes()) else {
-        return false;
-    };
-    let now = match SystemTime::now().duration_since(UNIX_EPOCH) {
-        Ok(v) => v.as_secs(),
-        Err(_) => return false,
-    };
-    let target = code.parse::<u32>().unwrap_or(u32::MAX);
-    for offset in [-1i64, 0, 1] {
-        let counter = (now / 30) as i64 + offset;
-        if counter < 0 {
-            continue;
-        }
-        if totp_code(&key, counter as u64) == target {
-            return true;
-        }
-    }
-    false
+    let key = BASE32_NOPAD.decode(normalized.as_bytes()).ok()?;
+    let target = code.parse::<u32>().ok()?;
+    let now = current_totp_step();
+    (now.saturating_sub(1)..=now + 1).find(|step| totp_code(&key, *step) == target)
 }
 
 fn totp_code(key: &[u8], counter: u64) -> u32 {
@@ -308,5 +396,74 @@ mod tests {
     fn rfc6238_sha1_vector_internal() {
         let key = b"12345678901234567890";
         assert_eq!(totp_code(key, 59 / 30), 287082);
+    }
+
+    fn store() -> AuthStore {
+        AuthStore::with_limits(Duration::from_secs(60), Duration::from_secs(300), 8)
+    }
+
+    #[test]
+    fn totp_codes_are_limited_and_single_use() {
+        let auth = store();
+        let key = b"12345678901234567890";
+        let secret = BASE32_NOPAD.encode(key);
+        let code = format!("{:06}", totp_code(key, current_totp_step()));
+        let check = |code: &str| auth.check_totp(AccountKind::User, "a@b.test", &secret, code);
+        assert!(check(&code).is_ok());
+        assert!(check(&code).is_err(), "a code must not be accepted twice");
+        for _ in 0..auth.max_attempts {
+            let _ = check("abcdef");
+        }
+        assert!(matches!(
+            check("abcdef"),
+            Err(AppError::Http { status, .. }) if status == 429
+        ));
+        assert!(
+            auth.check_totp(AccountKind::Admin, "a@b.test", &secret, &code)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn client_limit_covers_all_accounts_and_ipv6_network() {
+        let auth = store();
+        let limit = auth.max_attempts * CLIENT_LIMIT_FACTOR;
+        for i in 0..limit {
+            let ip = format!("2001:db8:1:2::{i:x}").parse().unwrap();
+            assert!(auth.client_allowed(ip));
+            auth.record_client_failure(ip);
+        }
+        assert!(!auth.client_allowed("2001:db8:1:2:ffff::1".parse().unwrap()));
+        assert!(auth.client_allowed("2001:db8:1:3::1".parse().unwrap()));
+        let loopback = "127.0.0.1".parse().unwrap();
+        for _ in 0..=limit {
+            auth.record_client_failure(loopback);
+        }
+        assert!(auth.client_allowed(loopback));
+    }
+
+    #[test]
+    fn revoke_user_drops_sessions_and_mfa_challenges() {
+        let auth = store();
+        let ip: IpAddr = "192.0.2.1".parse().unwrap();
+        let domains: Arc<[String]> = Vec::new().into();
+        let (token, _) = auth.create_session(
+            "a@b.test".into(),
+            AccountKind::User,
+            Role::User,
+            domains.clone(),
+            None,
+        );
+        let challenge = auth.create_pending(
+            "a@b.test".into(),
+            AccountKind::User,
+            Role::User,
+            domains,
+            ip,
+            None,
+        );
+        auth.revoke_user(AccountKind::User, "A@b.test", None);
+        assert!(auth.get_session(&token).is_none());
+        assert!(auth.take_pending(&challenge, ip).is_none());
     }
 }

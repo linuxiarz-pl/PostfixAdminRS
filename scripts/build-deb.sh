@@ -42,12 +42,11 @@ docker run --rm \
     cd /work/postfixadmin-rs
 
     python3 ./scripts/validate-release-static.py
-    cargo generate-lockfile
     cargo fmt --all
     cargo fmt --all -- --check
-    cargo test
-    cargo clippy --all-targets -- -D warnings
-    cargo build --release
+    cargo test --locked
+    cargo clippy --locked --all-targets -- -D warnings
+    cargo build --locked --release
 
     VERSION="$(sed -n "s/^version[[:space:]]*=[[:space:]]*\"\([^\"]*\)\".*/\1/p" Cargo.toml | head -n1)"
     #DEB_VERSION="${VERSION/-dev/~dev}"

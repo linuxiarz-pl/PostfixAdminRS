@@ -20,6 +20,10 @@ pub async fn download(State(state): State<Arc<AppState>>, jar: CookieJar) -> App
     if !state.config.features.backup {
         return Err(AppError::forbidden("Backup is disabled"));
     }
+    state
+        .db
+        .log(&state.config, &s.username, "", "download_backup", "")
+        .await;
     if state.db.dialect() == Dialect::Sqlite {
         let path = state
             .config

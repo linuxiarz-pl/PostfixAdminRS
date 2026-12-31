@@ -319,6 +319,11 @@ pub async fn quota_hint(
     let current_mb = match query.username.as_deref() {
         Some(u) if !u.is_empty() => {
             let u = validation::email(u)?.to_ascii_lowercase();
+            if u.rsplit_once('@').map(|(_, d)| d) != Some(domain.as_str()) {
+                return Err(AppError::bad_request(
+                    "Mailbox does not belong to this domain",
+                ));
+            }
             one(&state, &u).await.map(|m| m.quota_mb).unwrap_or(0)
         }
         _ => 0,

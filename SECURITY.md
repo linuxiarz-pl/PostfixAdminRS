@@ -6,7 +6,9 @@
 - Produkcyjny cookie sesji: `Secure`, `HttpOnly`, `SameSite=Strict`.
 - Kazda mutacja po zalogowaniu wymaga CSRF.
 - Sesje/challenge MFA maja losowe tokeny kryptograficzne.
-- Logowanie i recovery sa limitowane per IP + konto.
+- Logowanie i recovery sa limitowane per IP + konto, a nieudane logowania dodatkowo per IP (IPv6 po /64; 5 x `login_attempts`).
+- Bledne kody 2FA sa limitowane per konto, a poprawny kod dziala tylko raz.
+- Nieudane logowania sa w logu uslugi: `login failed` z polami `ip` i `username` (np. dla fail2ban).
 - CSP nie zawiera `unsafe-inline` ani `unsafe-eval`; dodatkowo nosniff, frame deny, no-referrer i ograniczony Permissions-Policy.
 - Request body i timeout sa limitowane.
 - Za reverse proxy adres klienta brany jest z `X-Forwarded-For`/`X-Real-IP` tylko od adresow z `security.trusted_proxies` (prawy skrajny niezaufany adres) – klient nie moze podszyc sie pod inny IP.
@@ -48,7 +50,7 @@ Nie commituj `.env`.
 
 ## Reverse proxy i IP
 
-Obecna wersja uzywa bezposredniego TCP peer do rate limit i TOTP exception. Za reverse proxy nie wlaczaj TOTP IP exceptions, dopoki nie ma jawnie skonfigurowanego trusted-proxy header handling.
+Za reverse proxy ustaw `security.trusted_proxies`. Bez tego wszyscy klienci maja adres proxy: limit per IP nie dziala (loopback jest z niego wylaczony), a wyjatkow TOTP dla IP nie wolno wlaczac.
 
 ## Deployment
 

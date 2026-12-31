@@ -169,6 +169,7 @@ pub async fn totp_confirm(
         .execute(state.db.pool())
         .await?;
     let d = s.username.rsplit_once('@').map(|(_, d)| d).unwrap_or("");
+    log(&state, &s, "enable_totp", &s.username).await;
     hooks::run(
         &state.config.hooks.mailbox_post_totp_change,
         &[("username", &s.username), ("domain", d)],
@@ -197,6 +198,7 @@ pub async fn totp_disable(
             .execute(state.db.pool())
             .await?;
     }
+    log(&state, &s, "disable_totp", &s.username).await;
     Ok(Json(serde_json::json!({"ok":true})))
 }
 
@@ -248,6 +250,7 @@ pub async fn add_exception(
         .ip
         .parse()
         .map_err(|_| AppError::bad_request("Invalid IP address"))?;
+    verify_current(&state, &s, input.current_password.as_deref().unwrap_or("")).await?;
     let username = if s.role.is_global() {
         input.username.as_deref().unwrap_or(&s.username).to_string()
     } else {
@@ -264,6 +267,13 @@ pub async fn add_exception(
         .execute(state.db.pool())
         .await?;
     let ip_text = ip.to_string();
+    log(
+        &state,
+        &s,
+        "create_totp_exception",
+        &format!("{username}: {ip}"),
+    )
+    .await;
     hooks::run(
         &state.config.hooks.mailbox_post_totp_exception_add,
         &[("username", &username), ("ip", &ip_text)],
@@ -298,6 +308,17 @@ pub async fn remove_exception(
     let q = state.db.q(&format!("DELETE FROM {t} WHERE id=?"));
     sqlx::query(&q).bind(id).execute(state.db.pool()).await?;
     let ip_text = row_string(&r, "ip");
+    log(
+        &state,
+        &s,
+        "delete_totp_exception",
+        &format!(
+            "{}: {}",
+            owner.as_deref().unwrap_or(""),
+            row_string(&r, "ip")
+        ),
+    )
+    .await;
     hooks::run(
         &state.config.hooks.mailbox_post_totp_exception_delete,
         &[
@@ -376,6 +397,7 @@ pub async fn add_app_password(
         .bind(&hash)
         .execute(state.db.pool())
         .await?;
+    log(&state, &s, "create_app_password", &input.description).await;
     hooks::run(
         &state.config.hooks.mailbox_post_app_password,
         &[
@@ -410,6 +432,7 @@ pub async fn remove_app_password(
     if x.execute(state.db.pool()).await?.rows_affected() != 1 {
         return Err(AppError::not_found("Application password not found"));
     }
+    log(&state, &s, "delete_app_password", &id.to_string()).await;
     Ok(Json(serde_json::json!({"ok":true})))
 }
 
@@ -418,6 +441,13 @@ fn account_table(s: &crate::auth::Session) -> (Table, &'static str) {
         AccountKind::Admin => (Table::Admin, "username"),
         AccountKind::User => (Table::Mailbox, "username"),
     }
+}
+async fn log(state: &AppState, s: &auth::Session, action: &str, data: &str) {
+    let domain = s.username.rsplit_once('@').map_or("", |(_, d)| d);
+    state
+        .db
+        .log(&state.config, &s.username, domain, action, data)
+        .await;
 }
 async fn verify_current(state: &AppState, s: &crate::auth::Session, p: &str) -> AppResult<()> {
     let (t, c) = account_table(s);
@@ -430,7 +460,13 @@ async fn verify_current(state: &AppState, s: &crate::auth::Session, p: &str) -> 
         .fetch_optional(state.db.pool())
         .await?
         .ok_or_else(|| AppError::not_found("Account not found"))?;
+    let key = format!("verify:{:?}:{}", s.kind, s.username);
+    let any_client = std::net::IpAddr::from([0, 0, 0, 0]);
+    if !state.auth.login_allowed(any_client, &key) {
+        return Err(AppError::too_many("Too many password attempts"));
+    }
     if passwords::verify(&state.config, p, &row_string(&r, "password"), &s.username).await {
+        state.auth.clear_attempts(any_client, &key);
         Ok(())
     } else {
         Err(AppError::forbidden("Current password is incorrect"))

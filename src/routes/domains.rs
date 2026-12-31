@@ -10,9 +10,9 @@ use axum::{
     http::HeaderMap,
 };
 use axum_extra::extract::cookie::CookieJar;
+use hickory_resolver::{TokioResolver, proto::rr::RData};
 use serde::{Deserialize, Serialize};
 use tokio::{net::UdpSocket, time::timeout};
-use trust_dns_resolver::TokioAsyncResolver;
 
 use crate::{
     db::{Table, row_bool, row_i64, row_opt_bool, row_opt_i64, row_opt_string, row_string},
@@ -718,7 +718,7 @@ pub async fn dns_refresh(
 }
 
 pub(crate) async fn check_dns(domain: &str, mode: u8) -> bool {
-    let resolver = match TokioAsyncResolver::tokio_from_system_conf() {
+    let resolver = match TokioResolver::builder_tokio().and_then(|builder| builder.build()) {
         Ok(r) => r,
         Err(_) => return false,
     };
@@ -726,8 +726,11 @@ pub(crate) async fn check_dns(domain: &str, mode: u8) -> bool {
         let Ok(mx) = resolver.mx_lookup(domain).await else {
             return false;
         };
-        for record in mx.iter() {
-            let target = record.exchange().to_utf8();
+        for record in mx.answers() {
+            let RData::MX(record) = &record.data else {
+                continue;
+            };
+            let target = record.exchange.to_utf8();
             if resolver
                 .lookup_ip(target)
                 .await
@@ -741,7 +744,10 @@ pub(crate) async fn check_dns(domain: &str, mode: u8) -> bool {
     let Ok(ns) = resolver.ns_lookup(domain).await else {
         return false;
     };
-    for name in ns.iter() {
+    for record in ns.answers() {
+        let RData::NS(name) = &record.data else {
+            continue;
+        };
         let target = name.to_utf8();
         let Ok(ips) = resolver.lookup_ip(target).await else {
             continue;

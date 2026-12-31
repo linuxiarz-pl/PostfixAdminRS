@@ -15,7 +15,11 @@ use rand::RngCore;
 use sha1::Sha1;
 use sha2::{Sha256, Sha512};
 use subtle::ConstantTimeEq;
-use tokio::{io::AsyncWriteExt, process::Command};
+use tokio::{
+    io::AsyncWriteExt,
+    process::Command,
+    sync::{OnceCell, Semaphore},
+};
 
 use crate::{
     config::AppConfig,
@@ -134,7 +138,18 @@ pub async fn verify(config: &AppConfig, password: &str, stored: &str, username: 
         return false;
     }
 
-    if let Some(result) = verify_native(password, stored) {
+    // Argon2 and bcrypt are slow on purpose: keep them off the request threads
+    // and bound how many run at once.
+    static SLOTS: Semaphore = Semaphore::const_new(4);
+    let native = {
+        let _slot = SLOTS.acquire().await;
+        let (password, stored) = (password.to_owned(), stored.to_owned());
+        match tokio::task::spawn_blocking(move || verify_native(&password, &stored)).await {
+            Ok(result) => result,
+            Err(_) => return false,
+        }
+    };
+    if let Some(result) = native {
         return result;
     }
 
@@ -167,6 +182,19 @@ pub async fn verify(config: &AppConfig, password: &str, stored: &str, username: 
     verify_with_doveadm(config, password, stored, &method, username)
         .await
         .unwrap_or(false)
+}
+
+/// Spend the time of a real check for an account that does not exist.
+pub async fn verify_dummy(config: &AppConfig, password: &str, username: &str) {
+    static DUMMY: OnceCell<String> = OnceCell::const_new();
+    let stored = DUMMY
+        .get_or_init(|| async {
+            hash_unchecked(config, &crate::auth::random_token(18), "nobody@invalid")
+                .await
+                .unwrap_or_else(|_| "$1$hfT7jp2q$G3yf0NUx7mUkX.LIFWQxN.".into())
+        })
+        .await;
+    let _ = verify(config, password, stored, username).await;
 }
 
 pub async fn hash(config: &AppConfig, password: &str, username: &str) -> AppResult<String> {

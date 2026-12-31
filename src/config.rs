@@ -690,6 +690,9 @@ pub struct SecurityConfig {
     /// Send `Strict-Transport-Security` (only enable when served over HTTPS).
     #[serde(default)]
     pub hsts: bool,
+    /// Extend HSTS to every subdomain of the panel's host name.
+    #[serde(default = "default_true")]
+    pub hsts_include_subdomains: bool,
     /// How often (seconds) an active session is re-checked against the database
     /// (account still active, admin role and domain assignments unchanged).
     #[serde(default = "default_revalidate")]
@@ -710,6 +713,7 @@ impl Default for SecurityConfig {
             allow_unsafe_alias_destinations: false,
             trusted_proxies: Vec::new(),
             hsts: false,
+            hsts_include_subdomains: true,
             session_revalidate_seconds: default_revalidate(),
         }
     }

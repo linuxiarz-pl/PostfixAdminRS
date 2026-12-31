@@ -10,7 +10,6 @@ use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    auth::verify_totp,
     error::{AppError, AppResult},
     models::{AccountKind, Role},
     net::ClientIp,
@@ -78,10 +77,12 @@ pub async fn login(
     Json(input): Json<LoginInput>,
 ) -> AppResult<Response> {
     let username = input.username.trim().to_ascii_lowercase();
-    if username.is_empty() || input.password.is_empty() {
+    if username.is_empty() || username.len() > 255 || input.password.is_empty() {
         return Err(AppError::unauthorized("Invalid credentials"));
     }
-    if !state.auth.login_allowed(client_ip, &username) {
+    if !state.auth.client_allowed(client_ip) || !state.auth.login_allowed(client_ip, &username) {
+        // Quoted user names keep line breaks out of the log.
+        tracing::warn!(ip = %client_ip, username = ?username, "login blocked: too many attempts");
         return Err(AppError::too_many("Too many login attempts"));
     }
 
@@ -96,27 +97,22 @@ pub async fn login(
             continue;
         };
         any_record = true;
-        if record.active
-            && passwords::verify(&state.config, &input.password, &record.password, &username).await
+        // Verify inactive accounts too, so timing does not reveal them.
+        if passwords::verify(&state.config, &input.password, &record.password, &username).await
+            && record.active
         {
             authenticated = Some((kind, record));
             break;
         }
     }
     if !any_record {
-        // Equalise timing for unknown accounts.
-        let _ = passwords::verify(
-            &state.config,
-            &input.password,
-            "$1$hfT7jp2q$G3yf0NUx7mUkX.LIFWQxN.",
-            &username,
-        )
-        .await;
+        passwords::verify_dummy(&state.config, &input.password, &username).await;
     }
     let Some((kind, record)) = authenticated else {
+        state.auth.record_client_failure(client_ip);
+        tracing::warn!(ip = %client_ip, username = ?username, "login failed");
         return Err(AppError::unauthorized("Invalid credentials"));
     };
-    state.auth.clear_attempts(client_ip, &username);
     let input = ResolvedLogin {
         kind,
         password: input.password,
@@ -175,6 +171,8 @@ pub async fn login(
             .into_response());
     }
 
+    // With 2FA the counter is cleared only after the code is accepted.
+    state.auth.clear_attempts(client_ip, &username);
     let (token, session) =
         state
             .auth
@@ -213,9 +211,16 @@ pub async fn mfa(
     let secret = record
         .totp_secret
         .ok_or_else(|| AppError::unauthorized("TOTP is not configured"))?;
-    if !verify_totp(&secret, input.code.trim()) {
-        return Err(AppError::unauthorized("Invalid TOTP code"));
+    if let Err(error) =
+        state
+            .auth
+            .check_totp(pending.kind, &pending.username, &secret, input.code.trim())
+    {
+        state.auth.record_client_failure(client_ip);
+        tracing::warn!(ip = %client_ip, username = ?pending.username, "login failed: two-factor code rejected");
+        return Err(error);
     }
+    state.auth.clear_attempts(client_ip, &pending.username);
     let (token, session) = state.auth.create_session(
         pending.username.clone(),
         pending.kind,
@@ -317,6 +322,7 @@ pub async fn recovery_request(
         .auth
         .login_allowed(client_ip, &format!("recovery:{username}"))
     {
+        tracing::warn!(ip = %client_ip, username = ?username, "password recovery blocked: too many requests");
         return Err(AppError::too_many("Too many recovery requests"));
     }
     let table_key = match input.kind {
@@ -464,6 +470,7 @@ pub async fn recovery_reset(
     )
     .await
     {
+        tracing::warn!(ip = %client_ip, username = ?username, "password recovery failed: wrong code");
         return Err(AppError::unauthorized("Invalid or expired recovery code"));
     }
     let hash = passwords::hash(&state.config, &input.new_password, &username).await?;
@@ -473,6 +480,8 @@ pub async fn recovery_reset(
         .bind(&username)
         .execute(state.db.pool())
         .await?;
+    // Whoever held a session before the reset must sign in again.
+    state.auth.revoke_user(input.kind, &username, None);
     if input.kind == AccountKind::User {
         passwords::refresh_mailbox_expiry(&state.config, &state.db, &username).await?;
     }

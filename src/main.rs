@@ -73,7 +73,7 @@ use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::{
     Router,
-    http::{HeaderName, HeaderValue, StatusCode},
+    http::{HeaderName, HeaderValue, StatusCode, header},
     routing::get,
 };
 use tower_http::{set_header::SetResponseHeaderLayer, timeout::TimeoutLayer, trace::TraceLayer};
@@ -130,6 +130,8 @@ async fn run() -> AppResult<()> {
     }
 
     tracing_subscriber::fmt()
+        // Colour codes in the journal would break fail2ban patterns.
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
         .with_env_filter(
             EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| EnvFilter::new("postfixadmin_rs=info,tower_http=info")),
@@ -306,7 +308,10 @@ async fn run() -> AppResult<()> {
         });
     }
 
-    let api = routes::router(&state);
+    let api = routes::router(&state).layer(SetResponseHeaderLayer::overriding(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    ));
     let inner = Router::<Arc<AppState>>::new()
         .nest("/api", api)
         .route("/assets/{*path}", get(ui::asset))
@@ -339,7 +344,11 @@ async fn run() -> AppResult<()> {
     let inner = if config.security.hsts {
         inner.layer(SetResponseHeaderLayer::overriding(
             HeaderName::from_static("strict-transport-security"),
-            HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+            HeaderValue::from_static(if config.security.hsts_include_subdomains {
+                "max-age=31536000; includeSubDomains"
+            } else {
+                "max-age=31536000"
+            }),
         ))
     } else {
         inner

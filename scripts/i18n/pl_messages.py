@@ -456,6 +456,10 @@ UI = {
 }
 
 SERVER = {
+    "Server configuration or command error; see the service log for details": "Błąd konfiguracji serwera lub polecenia; szczegóły są w logu usługi",
+    "Too many wrong two-factor codes": "Za dużo błędnych kodów 2FA, spróbuj ponownie później",
+    "Too many password attempts": "Za dużo prób podania hasła",
+    "Mailbox does not belong to this domain": "Skrzynka nie należy do tej domeny",
     "Source server must be a host name or an IP address": "Serwer źródłowy musi być nazwą hosta lub adresem IP",
     "Source port must be between 0 and 65535": "Port źródłowy musi być z zakresu od 0 do 65535",
     "Unknown fetchmail protocol": "Nieznany protokół Fetchmail",

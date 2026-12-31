@@ -1,11 +1,21 @@
 # Changelog
 
-## Niewydane
+## 0.1.1
 
 ### Bezpieczeństwo
 - Fetchmail: pola wpisu są sprawdzane przed zapisem, więc nie da się nimi dopisać opcji (np. `mda`) do konfiguracji generowanej przez `fetchmail.pl`. Login, folder i skrzynka nie mogą zawierać cudzysłowów, apostrofów ani odwrotnych ukośników, a hasło apostrofu. Istniejące wpisy nie są zmieniane, trzeba je przejrzeć ręcznie.
 - Rspamd DKIM: administrator domeny może generować, odłączać i usuwać klucze tylko przy `dkim_all_admins = true`. Podłączanie istniejącego klucza jest dostępne tylko dla globalnego administratora.
 - Rspamd DKIM: usunięcie klucza nie kasuje pliku, którego używa inna domena.
+- Reset hasła wylogowuje wszystkie sesje konta i unieważnia rozpoczęte logowania 2FA.
+- 2FA: limit błędnych kodów na konto (`login_attempts` w ciągu 30 minut), każdy kod działa tylko raz. Dodanie wyjątku IP wymaga bieżącego hasła.
+- Logowanie: dodatkowy limit nieudanych prób na adres IP (5 × `login_attempts`, IPv6 liczone po /64), niezależnie od loginu. Nie dotyczy adresu loopback, więc za nginx trzeba ustawić `trusted_proxies`.
+- Nieudane logowania trafiają do logu usługi (`login failed`, adres IP, login), co pozwala użyć fail2ban. Dziennik zmian zapisuje też pobranie kopii, zmiany 2FA i hasła aplikacji.
+- Aliasy: cel bez `@` musi być nazwą konta lokalnego; `"|polecenie"` w cudzysłowie jest odrzucane. Odpowiedź nie zdradza już istnienia aliasów w obcych domenach.
+- Odpowiedzi API mają `Cache-Control: no-store`, a szczegóły błędów konfiguracji i poleceń są tylko w logu usługi.
+- Czas logowania jest zbliżony dla kont istniejących, wyłączonych i nieistniejących; liczenie skrótów nie blokuje obsługi innych żądań.
+- `hsts_include_subdomains` pozwala wyłączyć HSTS dla subdomen (domyślnie bez zmian).
+- Zależności: lettre 0.11.27, serde_json, url i cookie z poprawkami bezpieczeństwa, `trust-dns` zastąpione przez `hickory-resolver`. Paczka .deb jest budowana z wersji zapisanych w `Cargo.lock`.
+- Katalog `.dev/` nie jest już śledzony przez Git.
 
 ## 0.1.0
 

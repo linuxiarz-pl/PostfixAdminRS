@@ -384,6 +384,7 @@ pub struct TotpExceptionInput {
     pub ip: String,
     pub username: Option<String>,
     pub description: String,
+    pub current_password: Option<String>,
 }
 #[derive(Debug, Serialize)]
 pub struct TotpExceptionSummary {

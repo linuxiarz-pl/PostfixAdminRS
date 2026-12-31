@@ -125,7 +125,12 @@ impl IntoResponse for AppError {
             }
             AppError::Config(error) => {
                 tracing::error!(%error, "configuration error");
-                (StatusCode::INTERNAL_SERVER_ERROR, "config_error", error)
+                // May name server paths or quote command output.
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "config_error",
+                    "Server configuration or command error; see the service log for details".into(),
+                )
             }
         };
         (

@@ -514,6 +514,14 @@ pub async fn update(
     let session = routes::mutation_session(&state, &jar, &headers).await?;
     let address = validation::alias_address(&path_address.to_ascii_lowercase())?;
     let (local, domain) = address.rsplit_once('@').expect("validated alias");
+    // Permissions first: 403 and 404 must not reveal which foreign aliases exist.
+    if session.kind == AccountKind::User {
+        if !session.username.eq_ignore_ascii_case(&address) {
+            return Err(AppError::forbidden("Alias is outside this account"));
+        }
+    } else {
+        session.require_domain(domain)?;
+    }
     if let Some(new_address) = input.address.as_deref().filter(|a| !a.is_empty())
         && validation::alias_address(&new_address.to_ascii_lowercase())? != address
     {

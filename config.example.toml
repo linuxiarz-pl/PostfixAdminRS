@@ -127,6 +127,8 @@ session_timeout_minutes = 480
 cookie_secure = true
 # Send Strict-Transport-Security (only when the panel is served over HTTPS).
 hsts = true
+# Set to false if other hosts below this name still need plain HTTP.
+hsts_include_subdomains = true
 # Reverse proxies whose X-Forwarded-For / X-Real-IP headers are trusted.
 # Required behind nginx, otherwise rate limiting and TOTP exceptions see 127.0.0.1.
 trusted_proxies = ["127.0.0.1", "::1"]

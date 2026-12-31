@@ -787,8 +787,9 @@
       { name: 'ip', label: t('IP address'), required: true },
       { name: 'username', label: t('Account (empty = all your accounts)'), hidden: !isAdmin() },
       { name: 'description', label: t('Description'), wide: true },
+      { name: 'current_password', label: t('Current password'), type: 'password', required: true },
     ], {}, async data => {
-      await api.post('/security/totp-exceptions', { ip: data.ip, username: data.username || null, description: data.description || '' });
+      await api.post('/security/totp-exceptions', { ip: data.ip, username: data.username || null, description: data.description || '', current_password: data.current_password });
       return { message: 'Saved' };
     }));
     $('#addAppPassword', content)?.addEventListener('click', () => formModal(t('New application password'), [

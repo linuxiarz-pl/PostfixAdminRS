@@ -1,9 +1,9 @@
 use std::time::Duration;
 
+use hickory_resolver::{TokioResolver, proto::rr::RecordType};
 use once_cell::sync::Lazy;
 use regex::Regex;
 use tokio::time::timeout;
-use trust_dns_resolver::{TokioAsyncResolver, proto::rr::RecordType};
 
 use crate::{
     config::AppConfig,
@@ -12,6 +12,9 @@ use crate::{
 
 static LOCAL_PART: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$").expect("valid regex"));
+/// A local account such as `root`: no quotes, pipes or paths.
+static LOCAL_ACCOUNT: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^[A-Za-z0-9_][A-Za-z0-9._+-]*$").expect("valid regex"));
 static DOMAIN_LABEL: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$").expect("valid regex")
 });
@@ -36,7 +39,8 @@ pub async fn resolvable_domain(config: &AppConfig, value: &str) -> AppResult<Str
         return Ok(domain);
     }
 
-    let resolver = TokioAsyncResolver::tokio_from_system_conf()
+    let resolver = TokioResolver::builder_tokio()
+        .and_then(|builder| builder.build())
         .map_err(|error| AppError::config(format!("DNS resolver setup failed: {error}")))?;
     let name = domain.clone();
     let lookup = async {
@@ -113,6 +117,9 @@ pub fn alias_destination(value: &str, allow_unsafe: bool) -> AppResult<String> {
     if value.contains('@') {
         return email(value);
     }
+    if !allow_unsafe && !LOCAL_ACCOUNT.is_match(value) {
+        return Err(AppError::bad_request("Invalid alias destination"));
+    }
     Ok(value.to_string())
 }
 
@@ -126,4 +133,27 @@ pub async fn alias_destination_checked(
         resolvable_domain(config, domain).await?;
     }
     Ok(destination)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::alias_destination;
+
+    #[test]
+    fn alias_destination_rejects_commands_and_files() {
+        for bad in [
+            "|/usr/bin/id",
+            "\"|/usr/bin/id\"",
+            "/etc/passwd",
+            "\"/etc/passwd\"",
+            ":include:/etc/x",
+            "a b",
+            "",
+        ] {
+            assert!(alias_destination(bad, false).is_err(), "{bad}");
+        }
+        for good in ["root", "www-data", "user@example.org"] {
+            assert_eq!(alias_destination(good, false).unwrap(), good);
+        }
+    }
 }

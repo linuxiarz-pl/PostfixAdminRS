@@ -1,9 +1,9 @@
 # Changelog
 
-## Niewydane
+## 0.1.4
 
 ### Interfejs
-- Spokojniejszy wygląd: bez kolorowych pasków z boku, zaokrąglonych paneli, pigułek i miętowych podświetleń. Tabele leżą wprost na stronie, a zieleń zostaje w nagłówku i na głównych przyciskach.
+- Spokojniejszy wygląd: bez kolorowych pasków z boku, zaokrąglonych paneli, pigułek i miętowych podświetleń. Tabele leżą wprost na stronie, zamiast zieleni jest grafitowy nagłówek, a przyciski i linki są niebieskie.
 - Aktywność adresu to pole wyboru, a czerwień oznacza tylko błąd, usuwanie albo prawie pełną skrzynkę.
 
 ## 0.1.3

@@ -6,7 +6,7 @@ html:root{
   .btn.primary,.btn.primary:hover{border-color:var(--accent);background:var(--accent)}
   .btn.primary:hover{text-decoration:underline}
   .btn.danger{border-color:transparent}
-  .link,.own section a{text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px}
+  .link,.own section a{text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 35%,transparent);text-underline-offset:3px}
   .link:hover,.content a:hover{color:inherit;text-decoration-color:currentColor}
   .link.danger:hover{color:var(--danger)}
   .link[data-jump]{text-decoration:none}

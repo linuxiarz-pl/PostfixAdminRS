@@ -1,6 +1,6 @@
 # Changelog
 
-## Niewydane
+## 0.1.3
 
 ### Interfejs
 - Wraca układ z menu po lewej i listą wirtualną: osobne tabele domen aliasowych, aliasów i skrzynek, z przyciskami i przełącznikiem aktywności w wierszu oraz datą zmiany.

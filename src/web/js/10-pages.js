@@ -18,13 +18,6 @@
   const yesNo = value => (value ? t('Yes') : t('No'));
   const fmtDate = value => (value ? String(value).replace('T', ' ').slice(0, 16) : '');
 
-  function limitLabel(value) {
-    const n = Number(value);
-    if (n === 0) return '∞';
-    if (n < 0) return t('disabled');
-    return String(n);
-  }
-
   function quotaLabelMb(value) {
     const n = Number(value);
     if (n === 0) return t('unlimited');
@@ -39,33 +32,9 @@
     const medium = Number(D('quota_level_med_pct') ?? 55);
     const high = Number(D('quota_level_high_pct') ?? 90);
     const level = unlimited ? 'normal' : (pct >= high ? 'high' : (pct >= medium ? 'medium' : 'normal'));
-    const label = options.label || `${value} / ${n < 0 ? t('disabled') : (unlimited ? '∞' : n)}`;
+    const label = options.label || (unlimited && n >= 0 ? `${value}` : `${value} / ${n < 0 ? t('disabled') : n}`);
     return `<div class="progress-cell" title="${esc(label)}"><div class="progress-meta">${options.icon ? icon(options.icon) : ''}<span>${esc(label)}</span>${!unlimited ? `<strong>${pct}%</strong>` : ''}</div><progress class="progress-track ${unlimited ? 'unlimited' : ''} ${level}" max="100" value="${unlimited ? 100 : pct}"></progress></div>`;
   }
-
-  function mailboxUsage(row) {
-    const limit = Number(row.quota_mb);
-    const used = row.used_quota_bytes == null ? null : mbFromBytes(row.used_quota_bytes);
-    if (used == null) return `<span class="metric-inline">${icon('archive')}${esc(quotaLabelMb(limit))}</span>`;
-    return usage(used, limit, { icon: 'archive', label: `${used} / ${limit > 0 ? `${limit} MB` : quotaLabelMb(limit)}` });
-  }
-
-  const STATUS_LABELS = {
-    undeliverable: 'Undeliverable', external: 'External', vacation: 'Vacation', disabled: 'Disabled',
-    expired: 'Password expired', popimap: 'POP/IMAP',
-  };
-  const STATUS_HINTS = {
-    undeliverable: 'At least one local destination does not exist',
-    external: 'Forwards to a domain outside your administration',
-    vacation: 'Auto-reply is active', disabled: 'Mailbox is disabled', expired: 'The mailbox password has expired',
-    popimap: 'Delivered to the mailbox (POP/IMAP)',
-  };
-  const statusBadges = list => (list || []).map(item => {
-    const key = item.startsWith('custom:') ? 'custom' : item;
-    const label = key === 'custom' ? item.slice(7) : t(STATUS_LABELS[key] || item);
-    const cls = { undeliverable: 'warn', external: '', vacation: 'info', disabled: 'off', expired: 'warn', popimap: 'ok' }[key] ?? '';
-    return `<span class="badge ${cls}" title="${te(STATUS_HINTS[key] || '')}">${esc(label)}</span>`;
-  }).join(' ');
 
   const btn = (act, label, iconName, extra = '') => `<button class="btn mini action-btn ${extra}" data-act="${act}" title="${esc(label)}">${icon(iconName)}<span>${esc(label)}</span></button>`;
 
@@ -106,52 +75,6 @@
     return text ? `<div class="notice motd">${esc(text)}</div>` : '';
   };
 
-  // ------------------------------------------------------------------ overview
-  async function overview(_args, _q, content) {
-    if (isUser()) return userOverview(content);
-    const [stats, domains] = await Promise.all([api.get('/overview'), domainsCached(true)]);
-    const top = domains.slice(0, 12);
-    content.innerHTML = pageHead(t('Overview'), t('Signed in as {user}', { user: S.me.username })) + motd() +
-      `<div class="cards">
-        <a class="card link-card" href="${href('domains')}"><div class="k">${te('Domains')}</div><div class="v">${stats.domains}</div></a>
-        <div class="card"><div class="k">${te('Mailboxes')}</div><div class="v">${stats.mailboxes}</div></div>
-        <div class="card"><div class="k">${te('Aliases')}</div><div class="v">${stats.aliases}</div></div>
-        ${F('alias_domain') ? `<div class="card"><div class="k">${te('Alias domains')}</div><div class="v">${stats.alias_domains}</div></div>` : ''}
-      </div><div class="spacer"></div>` +
-      table([t('Domain'), t('Mailboxes'), t('Aliases'), t('Quota'), t('Status')], top.map(row =>
-        `<tr class="clickable" data-href="${href(['virtual', row.domain])}"><td><a href="${href(['virtual', row.domain])}" class="mono">${esc(row.domain)}</a></td>
-          <td>${usage(row.mailbox_count, row.mailboxes, { icon: 'mail' })}</td>
-          <td>${usage(row.alias_count, row.aliases, { icon: 'forward' })}</td>
-          <td>${F('domain_quota') && F('quota') ? usage(row.quota_used_mb ?? row.quota_allocated_mb, row.quota, { icon: 'archive', label: `${row.quota_used_mb ?? row.quota_allocated_mb} / ${quotaLabelMb(row.quota)}` }) : ''}</td>
-          <td>${row.active ? `<span class="badge ok">${te('Active')}</span>` : `<span class="badge off">${te('Inactive')}</span>`}${row.backupmx ? ` <span class="badge">${te('Backup MX')}</span>` : ''}</td></tr>`),
-      { head: `<span>${te('Your domains')}</span>${domains.length > top.length ? `<a href="${href('domains')}">${te('Show all ({n})', { n: domains.length })}</a>` : ''}`, empty: t('No domains yet.') });
-    $$('tr[data-href]', content).forEach(row => { row.onclick = event => { if (!event.target.closest('a,button')) location.hash = row.dataset.href; }; });
-  }
-
-  async function userOverview(content) {
-    const me = await api.get(`/mailboxes/${enc(S.me.username)}`);
-    const canName = P('edit_own_name');
-    content.innerHTML = pageHead(t('My mailbox'), me.username) + motd() +
-      `<div class="cards user-cards">
-        <div class="card"><div class="k">${te('Quota')}</div>${mailboxUsage(me)}</div>
-        <a class="card link-card" href="${href('forwarding')}"><div class="k">${te('Forwarding')}</div><div class="v small-value">${me.forward_to.length ? te('{n} address(es)', { n: me.forward_to.length }) : te('None')}</div></a>
-        ${P('edit_own_vacation') ? `<a class="card link-card" href="${href('vacation')}"><div class="k">${te('Auto-reply')}</div><div class="v small-value">${me.vacation_active ? te('Active') : te('Inactive')}</div></a>` : ''}
-        <a class="card link-card" href="${href('security')}"><div class="k">${te('Two-factor authentication')}</div><div class="v small-value">${me.totp_enabled ? te('Enabled') : te('Disabled')}</div></a>
-      </div><div class="spacer"></div>
-      <div class="panel"><div class="panel-head"><span>${te('Account')}</span>${canName ? `<button class="btn mini" id="editName">${icon('square-pen')}${te('Change name')}</button>` : ''}</div>
-        <div class="facts panel-pad">
-          <div><span>${te('Name')}</span><strong>${esc(me.name || '')}</strong></div>
-          <div><span>${te('E-mail address')}</span><strong class="mono">${esc(me.username)}</strong></div>
-          ${me.smtp_active == null ? '' : `<div><span>${te('Sending (SMTP)')}</span><strong>${yesNo(me.smtp_active)}</strong></div>`}
-          ${F('password_expiration') ? `<div><span>${te('Password expires')}</span><strong>${me.password_expiry && !me.password_expiry.startsWith('9999') ? esc(fmtDate(me.password_expiry)) : te('Never')}</strong></div>` : ''}
-          <div><span>${te('Recovery e-mail')}</span><strong>${esc(me.email_other || '')}</strong></div>
-          <div><span>${te('Delivery')}</span><strong>${me.deliver_to_mailbox ? te('Stored in mailbox') : te('Forward only')}${me.forward_to.length ? ` + ${esc(me.forward_to.join(', '))}` : ''}</strong></div>
-        </div></div>`;
-    $('#editName', content)?.addEventListener('click', () => formModal(t('Change name'), [
-      { name: 'name', label: t('Name'), maxlength: 255 },
-    ], { name: me.name }, async data => { await api.put('/account/name', { name: data.name }); return { message: 'Name changed' }; }));
-  }
-
   // ------------------------------------------------------------------ domains
   async function domainsPage(_args, query, content) {
     const rows = await domainsCached(true);
@@ -176,8 +99,8 @@
         const cells = [
           `<td><a class="mono strong" href="${href(['virtual', row.domain])}">${esc(row.domain)}</a></td>`,
           `<td>${esc(row.description)}</td>`,
-          `<td data-label="${te('Aliases')}">${usage(row.alias_count, row.aliases, { icon: 'forward' })}</td>`,
-          `<td data-label="${te('Mailboxes')}">${usage(row.mailbox_count, row.mailboxes, { icon: 'mail' })}</td>`,
+          `<td>${usage(row.alias_count, row.aliases, { icon: 'forward' })}</td>`,
+          `<td>${usage(row.mailbox_count, row.mailboxes, { icon: 'mail' })}</td>`,
         ];
         if (showDomainQuota) {
           const used = row.quota_used_mb ?? row.quota_allocated_mb;
@@ -190,7 +113,7 @@
         if (showDns) cells.push(`<td>${row.dns_active == null ? '<span class="badge">?</span>' : (row.dns_active ? '<span class="badge ok">OK</span>' : `<span class="badge warn">${te('Error')}</span>`)} <button class="btn mini ghost" data-act="dns" title="${te('Check DNS now')}">${icon('refresh-cw')}</button></td>`);
         cells.push(`<td>${toggle(row.active, 'data-act="active"', P('manage_domains'))}</td>`);
         cells.push(`<td class="actions-cell">${P('manage_domains') ? btn('edit', t('Edit'), 'square-pen') + btn('delete', t('Delete'), 'trash', 'danger') : ''}</td>`);
-        return `<tr data-row="${index}">${cells.join('')}</tr>`;
+        return `<tr data-row="${index}" class="${row.active ? '' : 'inactive'}">${cells.join('')}</tr>`;
       }), { empty: t('No domains found.'), class: 'domain-table' });
     const filterInput = $('#domainFilter', content);
     filterInput.oninput = () => {
@@ -206,14 +129,16 @@
         showToast(result.active ? t('DNS check passed') : t('DNS check failed'), !result.active);
         invalidateDomains(); render();
       },
-      delete: async row => {
-        if (!await confirmModal(t('Delete domain'), t('Delete {domain} together with all mailboxes, aliases, alias domains and log entries? This cannot be undone.', { domain: row.domain }))) return;
-        await api.del(`/domains/${enc(row.domain)}`);
-        invalidateDomains();
-        showToast('Domain deleted');
-        render();
-      },
+      delete: async row => { if (await deleteDomain(row.domain)) render(); },
     });
+  }
+
+  async function deleteDomain(domain) {
+    if (!await confirmModal(t('Delete domain'), t('Delete {domain} together with all mailboxes, aliases, alias domains and log entries? This cannot be undone.', { domain }))) return false;
+    await api.del(`/domains/${enc(domain)}`);
+    invalidateDomains();
+    showToast('Domain deleted');
+    return true;
   }
 
   function domainForm(row = null) {
@@ -256,128 +181,6 @@
   }
 
   // ------------------------------------------------------------------ virtual list (domain workspace)
-  async function virtualPage(args, query, content) {
-    const domains = await domainsCached();
-    if (!domains.length) {
-      content.innerHTML = pageHead(t('Virtual list'), '') + `<div class="empty">${te(isGlobal() ? 'No domains yet.' : 'No domains are assigned to you.')}</div>`;
-      return;
-    }
-    const domainName = args[0] || S.cache.lastDomain || domains[0].domain;
-    const domain = domains.find(row => row.domain === domainName);
-    if (!domain) { navigate(['virtual', domains[0].domain], null, true); return; }
-    S.cache.lastDomain = domain.domain;
-    const q = String(query.q || '');
-    const mp = Number(query.mp || 1);
-    const ap = Number(query.ap || 1);
-    const status = String(query.status || '');
-    const pageSize = Number(D('page_size') || 25);
-    const qs = new URLSearchParams({ domain: domain.domain, page_size: String(pageSize) });
-    if (q) qs.set('q', q);
-    const [mailboxes, aliases, aliasDomains] = await Promise.all([
-      api.get(`/mailboxes?${qs}&page=${mp}`),
-      api.get(`/aliases?${qs}&page=${ap}${status ? `&status=${enc(status)}` : ''}`),
-      F('alias_domain') ? api.get(`/alias-domains?domain=${enc(domain.domain)}`) : Promise.resolve([]),
-    ]);
-    const go = changes => navigate(['virtual', domain.domain], { q, mp, ap, status, ...changes }, true);
-    const quota = F('quota');
-    const canFwd = P('edit_mailbox_forwarding');
-    const canVacation = P('edit_vacation');
-
-    const domainPicker = `<select id="domainSelect" class="compact-select">${domains.map(row => `<option value="${esc(row.domain)}" ${row.domain === domain.domain ? 'selected' : ''}>${esc(row.domain)}</option>`).join('')}</select>`;
-    const head = pageHead(domain.domain, domain.description || t('Mailboxes, aliases and alias domains'),
-      `${domainPicker}<form id="vsearch" class="inline-search"><input type="search" name="q" placeholder="${te('Search in this domain…')}" value="${esc(q)}"></form>`);
-    const facts = `<div class="cards compact-cards">
-      <div class="card"><div class="k">${te('Mailboxes')}</div>${usage(domain.mailbox_count, domain.mailboxes, { icon: 'mail' })}</div>
-      <div class="card"><div class="k">${te('Aliases')}</div>${usage(domain.alias_count, domain.aliases, { icon: 'forward' })}</div>
-      ${quota && F('domain_quota') ? `<div class="card"><div class="k">${te('Domain quota')}</div>${usage(domain.quota_used_mb ?? domain.quota_allocated_mb, domain.quota, { icon: 'archive', label: `${domain.quota_used_mb ?? domain.quota_allocated_mb} / ${quotaLabelMb(domain.quota)}` })}</div>` : ''}
-      <div class="card"><div class="k">${te('Status')}</div><div class="v small-value">${domain.active ? te('Active') : te('Inactive')}${domain.backupmx ? ` · ${te('Backup MX')}` : ''}${quota ? ` · ${te('max. {q}', { q: quotaLabelMb(domain.maxquota) })}` : ''}</div></div>
-    </div>`;
-
-    // alias domains
-    let aliasDomainHtml = '';
-    if (F('alias_domain')) {
-      const isAliasDomain = aliasDomains.some(row => row.alias_domain === domain.domain);
-      aliasDomainHtml = table([t('Alias domain'), t('Target domain'), t('Description'), t('Modified'), t('Active'), ''],
-        aliasDomains.map((row, index) => `<tr data-ad="${index}"><td class="mono">${row.alias_domain === domain.domain ? esc(row.alias_domain) : `<a href="${href(['virtual', row.alias_domain])}">${esc(row.alias_domain)}</a>`}</td><td class="mono">${row.target_domain === domain.domain ? esc(row.target_domain) : `<a href="${href(['virtual', row.target_domain])}">${esc(row.target_domain)}</a>`}</td><td>${esc(row.description)}</td><td class="muted">${esc(fmtDate(row.modified))}</td><td>${toggle(row.active, 'data-act="active"')}</td><td class="actions-cell">${btn('edit', t('Edit'), 'square-pen')}${btn('delete', t('Delete'), 'trash', 'danger')}</td></tr>`),
-        { head: `<span>${te('Alias domains')}</span>${!isAliasDomain ? `<button class="btn mini" id="addAliasDomain">${icon('plus')}${te('Add alias domain')}</button>` : ''}`, empty: t('This domain has no alias domains.') });
-    }
-
-    // aliases
-    const statusFilter = `<select id="aliasStatus" class="compact-select"><option value="">${te('All')}</option><option value="active" ${status === 'active' ? 'selected' : ''}>${te('Active')}</option><option value="inactive" ${status === 'inactive' ? 'selected' : ''}>${te('Inactive')}</option></select>`;
-    const aliasHead = `<span>${te('Aliases')} <span class="muted">(${aliases.total})</span></span><div class="actions">${statusFilter}<button class="btn mini" id="deleteInactive">${icon('trash')}${te('Delete inactive')}</button><button class="btn mini primary" id="addAlias">${icon('plus')}${te('Add alias')}</button></div>`;
-    const aliasTable = table([t('Alias'), t('To'), t('Description'), ...(F('show_status') ? [t('Status')] : []), t('Modified'), t('Active'), ''],
-      aliases.items.map((row, index) => `<tr data-alias="${index}"><td class="mono">${row.catch_all ? `<span class="badge info">${te('catch-all')}</span> ` : ''}${esc(row.catch_all ? `*@${row.domain}` : row.address)}${row.technical ? ` <span class="badge" title="${te('Default alias')}">${te('system')}</span>` : ''}</td><td class="goto-cell">${row.goto.map(item => `<div class="mono">${esc(item)}</div>`).join('')}</td><td>${esc(row.description)}</td>${F('show_status') ? `<td>${statusBadges(row.status)}</td>` : ''}<td class="muted">${esc(fmtDate(row.modified))}</td><td>${toggle(row.active, 'data-act="active"', row.can_edit)}</td><td class="actions-cell">${row.can_edit ? btn('edit', t('Edit'), 'square-pen') : ''}${row.can_delete ? btn('delete', t('Delete'), 'trash', 'danger') : ''}</td></tr>`),
-      { head: aliasHead, empty: q ? t('No aliases match the search.') : t('This domain has no aliases.'), foot: pager(aliases.total, aliases.page, aliases.page_size, 'data-ap') });
-
-    // mailboxes
-    const mailboxHead = `<span>${te('Mailboxes')} <span class="muted">(${mailboxes.total})</span></span><button class="btn mini primary" id="addMailbox">${icon('plus')}${te('Add mailbox')}</button>`;
-    const mbHeaders = [t('E-mail address'), t('Name'), ...(quota ? [t('Quota')] : []), t('Forwarding'), ...(F('vacation') ? [t('Auto-reply')] : []), ...(F('password_expiration') ? [t('Password expires')] : []), t('Modified'), t('Active'), ''];
-    const mailboxTable = table(mbHeaders, mailboxes.items.map((row, index) => {
-      const fwd = row.forward_to.length
-        ? `${row.deliver_to_mailbox ? '' : `<span class="badge warn">${te('forward only')}</span> `}${row.forward_to.map(item => `<div class="mono">${esc(item)}</div>`).join('')}`
-        : '';
-      return `<tr data-mb="${index}"><td class="mono">${esc(row.username)}${row.smtp_active === false ? ` <span class="badge off" title="${te('Sending disabled')}">SMTP</span>` : ''}${row.totp_enabled ? ` <span class="badge" title="${te('Two-factor authentication enabled')}">2FA</span>` : ''}</td>
-        <td>${esc(row.name)}</td>
-        ${quota ? `<td>${mailboxUsage(row)}</td>` : ''}
-        <td class="goto-cell">${fwd}</td>
-        ${F('vacation') ? `<td>${row.vacation_active ? `<span class="badge info">${te('Active')}</span>` : ''}</td>` : ''}
-        ${F('password_expiration') ? `<td>${row.password_expired ? `<span class="badge warn">${te('expired')}</span>` : esc(row.password_expiry && !row.password_expiry.startsWith('9999') ? fmtDate(row.password_expiry) : t('Never'))}</td>` : ''}
-        <td class="muted">${esc(fmtDate(row.modified))}</td>
-        <td>${toggle(row.active, 'data-act="active"')}</td>
-        <td class="actions-cell">${btn('edit', t('Edit'), 'square-pen')}${canFwd ? btn('forward', t('Forwarding'), 'forward') : ''}${canVacation ? btn('vacation', t('Auto-reply'), 'calendar-days') : ''}${btn('delete', t('Delete'), 'trash', 'danger')}</td></tr>`;
-    }), { head: mailboxHead, empty: q ? t('No mailboxes match the search.') : t('This domain has no mailboxes.'), foot: pager(mailboxes.total, mailboxes.page, mailboxes.page_size, 'data-mp') });
-
-    content.innerHTML = head + facts + '<div class="spacer"></div>' + aliasDomainHtml + (aliasDomainHtml ? '<div class="spacer"></div>' : '') + aliasTable + '<div class="spacer"></div>' + mailboxTable;
-
-    $('#domainSelect', content).onchange = event => navigate(['virtual', event.target.value]);
-    $('#vsearch', content).onsubmit = event => { event.preventDefault(); go({ q: new FormData(event.target).get('q'), mp: 1, ap: 1 }); };
-    $('#aliasStatus', content).onchange = event => go({ status: event.target.value, ap: 1 });
-    $$('[data-ap]', content).forEach(button => { button.onclick = () => go({ ap: Number(button.dataset.ap) }); });
-    $$('[data-mp]', content).forEach(button => { button.onclick = () => go({ mp: Number(button.dataset.mp) }); });
-    $('#addMailbox', content).onclick = () => mailboxForm(domain.domain);
-    $('#addAlias', content).onclick = () => aliasForm(domain.domain);
-    $('#addAliasDomain', content)?.addEventListener('click', () => aliasDomainForm(domain.domain, null, domains));
-    $('#deleteInactive', content).onclick = async () => {
-      if (!await confirmModal(t('Delete inactive aliases'), t('Delete all inactive aliases of {domain}? Mailbox aliases and protected aliases are skipped.', { domain: domain.domain }))) return;
-      const result = await api.post(`/aliases/delete-inactive/${enc(domain.domain)}`);
-      showToast(t('Deleted: {d}, skipped: {s}', { d: result.deleted, s: result.skipped }));
-      invalidateDomains();
-      render();
-    };
-    bindRows(content, aliasDomains, 'data-ad', {
-      edit: row => aliasDomainForm(domain.domain, row, domains),
-      active: async row => { await api.post(`/alias-domains/${enc(row.alias_domain)}/active`, { active: !row.active }); render(); },
-      delete: async row => {
-        if (!await confirmModal(t('Delete alias domain'), t('Delete the alias domain {a} → {b}?', { a: row.alias_domain, b: row.target_domain }))) return;
-        await api.del(`/alias-domains/${enc(row.alias_domain)}`);
-        render();
-      },
-    });
-    bindRows(content, aliases.items, 'data-alias', {
-      edit: row => aliasForm(domain.domain, row),
-      active: async row => { await api.post(`/aliases/${enc(row.address)}/active`, { active: !row.active }); render(); },
-      delete: async row => {
-        if (!await confirmModal(t('Delete alias'), t('Delete the alias {a}?', { a: row.address }))) return;
-        await api.del(`/aliases/${enc(row.address)}`);
-        invalidateDomains();
-        render();
-      },
-    });
-    bindRows(content, mailboxes.items, 'data-mb', {
-      edit: row => mailboxForm(domain.domain, row),
-      forward: row => forwardingForm(row),
-      vacation: row => navigate(['vacation', row.username]),
-      active: async row => { await api.post(`/mailboxes/${enc(row.username)}/active`, { active: !row.active }); render(); },
-      delete: async row => {
-        if (!await confirmModal(t('Delete mailbox'), t('Delete the mailbox {m}? Its alias, auto-reply, fetchmail entries and quota data are removed as well. Mail files on the server are only removed by a configured deletion hook.', { m: row.username }))) return;
-        await api.del(`/mailboxes/${enc(row.username)}`);
-        invalidateDomains();
-        showToast('Mailbox deleted');
-        render();
-      },
-    });
-  }
-
   function aliasDomainForm(currentDomain, row, domains) {
     const options = domains.map(item => [item.domain, item.domain]);
     formModal(row ? t('Edit alias domain') : t('Add alias domain'), [
@@ -1065,9 +868,7 @@
   const sieveOn = () => Boolean(S.runtime?.sieve?.enabled);
   const dkimOn = () => F('dkim') || Boolean(S.runtime?.rspamd_dkim?.enabled);
   const defs = [
-    ['overview', 'Overview', 'Management', 'inbox', () => isAdmin(), overview],
     ['domains', 'Domains', 'Management', 'folder', () => isAdmin(), domainsPage],
-    ['virtual', 'Virtual list', 'Management', 'mail', () => isAdmin(), virtualPage, () => href(['virtual', S.cache.lastDomain || ''])],
     ['admins', 'Administrators', 'Management', 'user-round', () => P('manage_admins'), adminsPage],
     ['fetchmail', 'Fetchmail', 'Services', 'download', () => isAdmin() && F('fetchmail'), fetchmailPage],
     ['vacation', 'Auto-reply', 'Services', 'calendar-days', () => (isAdmin() ? P('edit_vacation') : P('edit_own_vacation')), vacationPage],
@@ -1078,7 +879,7 @@
     ['system', 'System', 'Account', 'package', () => isGlobal(), systemPage],
   ];
   const userDefs = [
-    ['overview', 'My mailbox', 'Mailbox', 'inbox', () => isUser(), overview],
+    ['overview', 'My mailbox', 'Mailbox', 'inbox', () => isUser(), (...args) => window.DOMAIN_VIEWS.ownMailbox(...args)],
     ['forwarding', 'Forwarding', 'Mailbox', 'forward', () => isUser() && P('edit_own_forwarding'), forwardingPage],
     ['filters', 'Filters', 'Mailbox', 'filter', () => isUser() && sieveOn(), filtersPage],
   ];
@@ -1086,12 +887,14 @@
   for (const [name, label, group, iconName, visible, renderFn, hrefFn] of [...userDefs, ...defs]) {
     routeTable.push({ name, label, group, icon: iconName, visible, render: renderFn, href: hrefFn });
   }
+  routeTable.push({ name: 'overview', nav: 'domains', visible: () => isAdmin(), render: domainsPage });
+  routeTable.push({ name: 'virtual', nav: 'domains', index: true, visible: () => isAdmin(), render: (...args) => window.DOMAIN_VIEWS.domainRegister(...args) });
   routeTable.push({ name: 'search', visible: () => isAdmin(), render: searchPage });
   window.UI.setRoutes(routeTable);
 
   // keep a reference for debugging in the console
   window.PAGES = {
-    overview, domainsPage, virtualPage, searchPage, mailboxForm, aliasForm, forwardingForm, aliasDomainForm, domainForm,
+    domainsPage, searchPage, deleteDomain, mailboxForm, aliasForm, forwardingForm, aliasDomainForm, domainForm,
     domainsCached, invalidateDomains, bindRows, btn, motd, lines, fmtDate, mbFromBytes, F, P, D, isAdmin, isUser,
   };
 })();

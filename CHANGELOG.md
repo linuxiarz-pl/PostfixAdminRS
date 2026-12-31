@@ -1,5 +1,11 @@
 # Changelog
 
+## Niewydane
+
+### Interfejs
+- Zwarty układ: jeden wiersz na adres i na domenę, niższy nagłówek, mniejsze odstępy w formularzach. Na jednej stronie listy mieści się do 100 adresów, a na telefonie cały nagłówek jest w jednym rzędzie.
+- Usunięty widok klasyczny.
+
 ## 0.1.2
 
 ### Interfejs

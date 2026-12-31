@@ -1,10 +1,10 @@
-/* The register look: every address of a domain on one list, with the place its mail goes to. */
+/* Main views: every address of a domain on one list, with the place its mail goes to. */
 (() => {
   'use strict';
-  const { S, $, $$, h, api, esc, enc, t, te, showToast, pageHead, table, pager, formModal, confirmModal, navigate, href, render, REGISTER } = window.UI;
+  const { S, $, $$, h, api, esc, enc, t, te, showToast, pageHead, table, pager, formModal, confirmModal, navigate, href, render } = window.UI;
   const {
-    domainsPage, mailboxForm, aliasForm, forwardingForm, aliasDomainForm, domainForm, domainsCached, invalidateDomains,
-    bindRows, btn, motd, fmtDate, mbFromBytes, F, P, D, isAdmin, isUser,
+    deleteDomain, mailboxForm, aliasForm, forwardingForm, aliasDomainForm, domainForm, domainsCached, invalidateDomains,
+    bindRows, btn, motd, fmtDate, mbFromBytes, F, P, D,
   } = window.PAGES;
 
   const number = value => Number(value).toLocaleString(S.language, { maximumFractionDigits: 1 });
@@ -26,6 +26,7 @@
     const limit = Number(row.quota_mb);
     const targets = row.forward_to.map(local).join(', ');
     let goes = t('own mailbox');
+    const plain = !targets;
     if (targets) goes = row.deliver_to_mailbox ? t('own mailbox and {list}', { list: targets }) : targets;
     const problems = [];
     if (limit > 0 && used != null && (used / limit) * 100 >= Number(D('quota_level_high_pct') ?? 90)) problems.push(t('Almost full'));
@@ -41,7 +42,7 @@
       else if (used != null) usage = `<span>${esc(size(used))}</span>`;
     }
     return {
-      kind: 'mb', row, name: row.local_part || local(row.username), address: row.username, person: row.name, type: t('Mailbox'), goes, usage,
+      kind: 'mb', row, name: row.local_part || local(row.username), address: row.username, person: row.name, type: t('Mailbox'), goes, plain, usage,
       problems, notes, editable: true, text: `${row.username} ${row.name} ${row.forward_to.join(' ')}`.toLowerCase(),
     };
   }
@@ -52,7 +53,7 @@
       kind: 'al', row, name: row.catch_all ? t('all other addresses') : local(row.address), address: row.address, person: row.description,
       type: row.catch_all ? t('Catch-all') : t('Alias'), goes: row.goto.map(local).join(', '), usage: '',
       problems: (row.status || []).includes('undeliverable') ? [t('Target does not exist')] : [],
-      notes: row.active ? [] : [t('Disabled')], editable: row.can_edit, last: row.catch_all,
+      notes: [row.active ? '' : t('Disabled'), row.technical ? t('system') : ''].filter(Boolean), editable: row.can_edit, last: row.catch_all,
       text: `${row.address} ${row.description} ${row.goto.join(' ')}`.toLowerCase(),
     };
   }
@@ -64,7 +65,7 @@
       ${domains.length > 12 ? `<input id="indexFilter" type="search" aria-label="${te('Filter domains')}" placeholder="${te('Filter…')}">` : ''}
       <nav aria-label="${te('Domains')}">${domains.map(row => {
         const note = !row.active ? t('disabled') : (row.dns_active === false ? t('DNS error') : '');
-        return `<a href="${href(['virtual', row.domain])}" data-domain="${esc(row.domain)}" ${row.domain === current ? 'aria-current="page"' : ''}><strong>${esc(row.domain)}</strong><span class="${row.active && row.dns_active === false ? 'problem' : ''}">${te('Mailboxes')}: ${row.mailbox_count}${note ? `, ${esc(note)}` : ''}</span></a>`;
+        return `<a href="${href(['virtual', row.domain])}" data-domain="${esc(row.domain)}" ${row.domain === current ? 'aria-current="page"' : ''}><strong>${esc(row.domain)}</strong><span class="${row.active && row.dns_active === false ? 'problem' : ''}"><span class="sr-only">${te('Mailboxes')}: </span>${note ? `${esc(note)} ` : ''}${row.mailbox_count}</span></a>`;
       }).join('')}</nav>`;
     $('#indexAdd', index)?.addEventListener('click', () => domainForm());
     $('#indexFilter', index)?.addEventListener('input', event => {
@@ -102,7 +103,7 @@
     const kind = kinds[query.kind] ? query.kind : '';
     const q = String(query.q || '').trim();
     const found = all.filter(item => kinds[kind][1](item) && (!q || item.text.includes(q.toLowerCase())));
-    const pageSize = Number(D('page_size') || 25);
+    const pageSize = Math.max(100, Number(D('page_size') || 0));
     const page = Math.min(Math.max(1, Number(query.page || 1)), Math.max(1, Math.ceil(found.length / pageSize)));
     const shown = found.slice((page - 1) * pageSize, page * pageSize);
     const go = changes => navigate(['virtual', domain.domain], { kind, q, page: '', ...changes }, true);
@@ -120,11 +121,11 @@
       <p class="lead">${domain.description ? `${esc(domain.description)}. ` : ''}${esc(facts.join('. '))}.${incoming.length ? ` ${te('Also receives all mail for')} ${incoming.join(', ')}.` : ''}${outgoing ? ` ${te('All its mail goes to')} ${link(outgoing.target_domain)}.` : ''}
         ${P('manage_domains') ? `<button class="link" id="domainSettings">${te('Domain settings')}</button>` : ''}</p>
       <div class="filters"><div class="tabs" role="group" aria-label="${te('Show')}">${Object.entries(kinds).map(([key, [label, test]]) => `<button data-kind="${key}" aria-pressed="${key === kind}">${esc(label)} ${all.filter(test).length}</button>`).join('')}</div>
-        <form id="vsearch" role="search"><label for="regSearch">${te('Search')}</label><input id="regSearch" name="q" type="search" value="${esc(q)}"></form></div>
+        <form id="vsearch" role="search"><label for="regSearch">${te('Search')}</label><input id="regSearch" name="q" type="search" placeholder="${te('Search in this domain…')}" value="${esc(q)}"></form></div>
       <table class="register"><thead><tr><th scope="col">${te('Address')}</th><th scope="col">${te('Type')}</th><th scope="col">${te('Where the mail goes')}</th><th scope="col">${te('Usage')}</th><th scope="col">${te('Notes')}</th><th scope="col"><span class="sr-only">${te('Edit')}</span></th></tr></thead>
-      <tbody>${shown.map((item, index) => `<tr data-item="${index}" class="${item.row.active ? '' : 'inactive'}"><th scope="row"><span class="address">${esc(item.name)}</span>${item.person ? `<span class="person">${esc(item.person)}</span>` : ''}</th><td class="type">${esc(item.type)}</td><td class="goes">${esc(item.goes)}</td><td class="usage">${item.usage}</td><td class="notes">${item.problems.map(text => `<strong class="problem">${esc(text)}</strong>`).join('')}${item.notes.map(text => `<span>${esc(text)}</span>`).join('')}</td><td class="edit">${item.editable ? `<button class="link" data-edit aria-label="${te('Edit')} ${esc(item.address)}">${te('Edit')}</button>` : ''}</td></tr>`).join('') || `<tr><td colspan="6" class="empty-cell">${te(q || kind ? 'Nothing matches.' : 'This domain has no addresses yet.')}</td></tr>`}</tbody></table>
+      <tbody>${shown.map((item, index) => `<tr data-item="${index}" class="${item.kind} ${item.row.active ? '' : 'inactive'}"><th scope="row"><span class="address">${esc(item.name)}</span>${item.person ? `<span class="person">${esc(item.person)}</span>` : ''}</th><td class="type">${esc(item.type)}</td><td class="goes ${item.plain ? 'plain' : ''}">${esc(item.goes)}</td><td class="usage">${item.usage}</td><td class="notes">${item.problems.map(text => `<strong class="problem">${esc(text)}</strong>`).join('')}${item.notes.map(text => `<span>${esc(text)}</span>`).join('')}</td><td class="edit">${item.editable ? `<button class="link" data-edit aria-label="${te('Edit')} ${esc(item.address)}">${te('Edit')}</button>` : ''}</td></tr>`).join('') || `<tr><td colspan="6" class="empty-cell">${te(q || kind ? 'Nothing matches.' : 'This domain has no addresses yet.')}</td></tr>`}</tbody></table>
       ${pager(found.length, page, pageSize)}
-      <div class="domain-tools">${F('alias_domain') && !outgoing ? `<button class="link" id="addAliasDomain">${te('Add alias domain')}</button>` : ''}${aliases.items.some(row => !row.active) ? `<button class="link" id="deleteInactive">${te('Delete inactive aliases')}</button>` : ''}</div>
+      <div class="domain-tools">${F('alias_domain') && !outgoing ? `<button class="link" id="addAliasDomain">${te('Add alias domain')}</button>` : ''}${aliases.items.some(row => !row.active) ? `<button class="link" id="deleteInactive">${te('Delete inactive aliases')}</button>` : ''}${P('manage_domains') ? `<button class="link danger" id="deleteDomain">${te('Delete domain')}</button>` : ''}</div>
       ${aliasDomains.length ? table([t('Alias domain'), t('Target domain'), t('Description'), t('Active'), ''], aliasDomains.map((row, index) => `<tr data-ad="${index}"><td>${esc(row.alias_domain)}</td><td>${esc(row.target_domain)}</td><td>${esc(row.description)}</td><td>${te(row.active ? 'Yes' : 'No')}</td><td class="actions-cell">${btn('edit', t('Edit'), 'square-pen')}${btn('delete', t('Delete'), 'trash', 'danger')}</td></tr>`), { head: te('Alias domains') }) : ''}`;
 
     $('#addMailbox', content).onclick = () => mailboxForm(domain.domain);
@@ -138,6 +139,13 @@
         showToast(t('Deleted: {d}, skipped: {s}', { d: result.deleted, s: result.skipped }));
         invalidateDomains();
         render();
+      } catch (error) { showToast(error.message, true); }
+    });
+    $('#deleteDomain', content)?.addEventListener('click', async () => {
+      try {
+        if (!await deleteDomain(domain.domain)) return;
+        delete S.cache.lastDomain;
+        navigate('domains');
       } catch (error) { showToast(error.message, true); }
     });
     $$('[data-kind]', content).forEach(button => { button.onclick = () => go({ kind: button.dataset.kind }); });
@@ -238,8 +246,5 @@
     }));
   }
 
-  const home = (args, query, content) => (isUser() ? ownMailbox(args, query, content) : domainsPage(args, query, content));
-  REGISTER.overview = { render: home, hidden: () => isAdmin() };
-  REGISTER.virtual = { render: domainRegister, nav: 'domains', index: true, hidden: () => true };
-  Object.defineProperty(REGISTER.overview, 'nav', { get: () => (isUser() ? 'overview' : 'domains') });
+  window.DOMAIN_VIEWS = { ownMailbox, domainRegister };
 })();

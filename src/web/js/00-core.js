@@ -163,14 +163,6 @@
   }
 
   const ROUTES = [];
-  /** Page renderers of the register look, by route name; classic is the fallback. */
-  const REGISTER = {};
-  const isRegister = () => document.documentElement.dataset.look !== 'classic';
-  function setLook(look) {
-    document.documentElement.dataset.look = look;
-    try { localStorage.setItem('pa_look', look); } catch { /* storage unavailable */ }
-    if (S.me) { shell(); render(); } else loginView();
-  }
   function setRoutes(list) { ROUTES.splice(0, ROUTES.length, ...list); }
 
   async function render() {
@@ -180,9 +172,8 @@
     const def = ROUTES.find(item => item.name === name && item.visible());
     const content = $('#content');
     if (!content) return;
-    const view = (isRegister() && REGISTER[name]) || null;
-    $$('#nav [data-route]').forEach(link => link.classList.toggle('active', link.dataset.route === (view?.nav || def?.nav || name)));
-    document.body.classList.toggle('has-index', Boolean(view?.index));
+    $$('#nav [data-route]').forEach(link => link.classList.toggle('active', link.dataset.route === (def?.nav || name)));
+    document.body.classList.toggle('has-index', Boolean(def?.index));
     document.body.classList.remove('nav-open');
     if (!def) {
       navigate('overview', null, true);
@@ -191,7 +182,7 @@
     content.innerHTML = `<div class="empty">${te('Loading…')}</div>`;
     const token = (render.token = (render.token || 0) + 1);
     try {
-      await (view?.render || def.render)(S.route.path.slice(1), S.route.query, content);
+      await def.render(S.route.path.slice(1), S.route.query, content);
       if (token === render.token) content.focus({ preventScroll: true });
     } catch (error) {
       if (token !== render.token || error.status === 401) return;
@@ -217,21 +208,19 @@
         ${searchBox}
         <div class="top-actions">
           ${S.runtime?.database_read_only ? `<span class="badge off" title="${te('Database connection is read-only')}">READ ONLY</span>` : ''}
-          <button class="btn ghost look-toggle" id="lookBtn">${te(isRegister() ? 'Classic view' : 'New view')}</button>
           <select id="languageSelect" class="compact-select language-select" aria-label="${te('Language')}">${languageOptions()}</select>
           <button class="btn theme-toggle" id="themeBtn"></button>
           <div class="who"><strong>${esc(S.me.username)}</strong><span>${esc(roleLabel())}</span></div>
           <button class="btn ghost" id="logoutBtn" title="${te('Sign out')}" aria-label="${te('Sign out')}">${icon('log-out')}</button>
         </div>
       </header>
-      ${isRegister() ? '<nav class="nav mainnav" id="nav"></nav>' : ''}
+      <nav class="nav mainnav" id="nav"></nav>
       <div class="body">
-        <aside class="sidebar">${isRegister() ? '<div id="index"></div>' : '<nav class="nav" id="nav"></nav>'}</aside>
+        <aside class="sidebar"><div id="index"></div></aside>
         <main class="content" id="content" tabindex="-1"></main>
       </div>
     </div>`;
     $('#logoutBtn').onclick = logout;
-    $('#lookBtn').onclick = () => setLook(isRegister() ? 'classic' : 'register');
     $('#navToggle').onclick = () => document.body.classList.toggle('nav-open');
     $('#languageSelect').onchange = event => setLanguage(event.target.value);
     const updateTheme = () => {
@@ -262,16 +251,15 @@
     const nav = $('#nav');
     let group = '';
     for (const def of ROUTES) {
-      if (!def.label || !def.visible() || (isRegister() && REGISTER[def.name]?.hidden?.())) continue;
+      if (!def.label || !def.visible()) continue;
       if (def.group !== group) {
         nav.insertAdjacentHTML('beforeend', `<div class="nav-section">${te(def.group)}</div>`);
         group = def.group;
       }
       nav.insertAdjacentHTML('beforeend', `<a href="${def.href ? def.href() : href(def.name)}" data-route="${def.name}">${icon(def.icon)}<span>${te(def.label)}</span></a>`);
     }
-    // On a phone the header has no room for these two, so the menu carries them.
+    // On a phone the header has no room for the language, so the menu carries it.
     nav.append(h('div', { class: 'nav-extra' },
-      h('button', { type: 'button', class: 'btn', onclick: () => $('#lookBtn').click() }, t(isRegister() ? 'Classic view' : 'New view')),
       h('select', { 'aria-label': t('Language'), onchange: event => setLanguage(event.target.value) })));
     $('.nav-extra select', nav).innerHTML = languageOptions();
   }
@@ -608,6 +596,6 @@
   window.UI = {
     S, $, $$, h, api, esc, enc, icon, t, te, showToast, pageHead, table, toggle, pager, formModal, confirmModal,
     promptModal, textModal, closeModal, loginView, bootAuthed, initLanguage, setLanguage, setRoutes, navigate, href, render,
-    randomPassword, REGISTER,
+    randomPassword,
   };
 })();

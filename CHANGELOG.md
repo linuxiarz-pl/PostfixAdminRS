@@ -1,6 +1,6 @@
 # Changelog
 
-## Niewydane
+## 0.1.5
 
 ### Interfejs
 - Ciemny motyw jest domyślny. Wybór jasnego motywu przyciskiem jest nadal zapamiętywany.

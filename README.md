@@ -6,7 +6,7 @@ na **tej samej bazie danych** (MySQL/MariaDB, PostgreSQL, SQLite). Postfix, Dove
 `vacation.pl` i `fetchmail.pl` korzystają z tabel dokładnie tak jak przy PHP-owym
 PostfixAdminie, więc panel można podmienić bez migracji danych.
 
-Wersja: **0.1.4** · referencja logiki: PostfixAdmin 4.0.5 + gałąź `master` (schemat bazy 1857).
+Wersja: **0.1.5** · referencja logiki: PostfixAdmin 4.0.5 + gałąź `master` (schemat bazy 1857).
 
 Jeden statyczny plik binarny z wbudowanym interfejsem (EN/PL, jasny/ciemny motyw,
 działa na telefonie), bez PHP, bez serwera aplikacji, bez zależności w runtime.

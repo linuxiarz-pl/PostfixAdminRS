@@ -1,6 +1,6 @@
 [package]
 name = "postfixadmin-rs"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 rust-version = "1.99.1"
 default-run = "postfixadmin-rs"

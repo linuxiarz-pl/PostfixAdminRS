@@ -163,6 +163,14 @@
   }
 
   const ROUTES = [];
+  /** Page renderers of the register look, by route name; classic is the fallback. */
+  const REGISTER = {};
+  const isRegister = () => document.documentElement.dataset.look !== 'classic';
+  function setLook(look) {
+    document.documentElement.dataset.look = look;
+    try { localStorage.setItem('pa_look', look); } catch { /* storage unavailable */ }
+    if (S.me) { shell(); render(); } else loginView();
+  }
   function setRoutes(list) { ROUTES.splice(0, ROUTES.length, ...list); }
 
   async function render() {
@@ -172,7 +180,9 @@
     const def = ROUTES.find(item => item.name === name && item.visible());
     const content = $('#content');
     if (!content) return;
-    $$('#nav [data-route]').forEach(link => link.classList.toggle('active', link.dataset.route === (def?.nav || name)));
+    const view = (isRegister() && REGISTER[name]) || null;
+    $$('#nav [data-route]').forEach(link => link.classList.toggle('active', link.dataset.route === (view?.nav || def?.nav || name)));
+    document.body.classList.toggle('has-index', Boolean(view?.index));
     document.body.classList.remove('nav-open');
     if (!def) {
       navigate('overview', null, true);
@@ -181,7 +191,7 @@
     content.innerHTML = `<div class="empty">${te('Loading…')}</div>`;
     const token = (render.token = (render.token || 0) + 1);
     try {
-      await def.render(S.route.path.slice(1), S.route.query, content);
+      await (view?.render || def.render)(S.route.path.slice(1), S.route.query, content);
       if (token === render.token) content.focus({ preventScroll: true });
     } catch (error) {
       if (token !== render.token || error.status === 401) return;
@@ -207,18 +217,21 @@
         ${searchBox}
         <div class="top-actions">
           ${S.runtime?.database_read_only ? `<span class="badge off" title="${te('Database connection is read-only')}">READ ONLY</span>` : ''}
+          <button class="btn ghost look-toggle" id="lookBtn">${te(isRegister() ? 'Classic view' : 'New view')}</button>
           <select id="languageSelect" class="compact-select language-select" aria-label="${te('Language')}">${languageOptions()}</select>
           <button class="btn theme-toggle" id="themeBtn"></button>
           <div class="who"><strong>${esc(S.me.username)}</strong><span>${esc(roleLabel())}</span></div>
           <button class="btn ghost" id="logoutBtn" title="${te('Sign out')}" aria-label="${te('Sign out')}">${icon('log-out')}</button>
         </div>
       </header>
+      ${isRegister() ? '<nav class="nav mainnav" id="nav"></nav>' : ''}
       <div class="body">
-        <aside class="sidebar"><nav class="nav" id="nav"></nav></aside>
+        <aside class="sidebar">${isRegister() ? '<div id="index"></div>' : '<nav class="nav" id="nav"></nav>'}</aside>
         <main class="content" id="content" tabindex="-1"></main>
       </div>
     </div>`;
     $('#logoutBtn').onclick = logout;
+    $('#lookBtn').onclick = () => setLook(isRegister() ? 'classic' : 'register');
     $('#navToggle').onclick = () => document.body.classList.toggle('nav-open');
     $('#languageSelect').onchange = event => setLanguage(event.target.value);
     const updateTheme = () => {
@@ -249,7 +262,7 @@
     const nav = $('#nav');
     let group = '';
     for (const def of ROUTES) {
-      if (!def.label || !def.visible()) continue;
+      if (!def.label || !def.visible() || (isRegister() && REGISTER[def.name]?.hidden?.())) continue;
       if (def.group !== group) {
         nav.insertAdjacentHTML('beforeend', `<div class="nav-section">${te(def.group)}</div>`);
         group = def.group;
@@ -316,7 +329,10 @@
    * onSubmit(data) may return { message, reveal: { title, text }, keepOpen }.
    */
   function formModal(title, fields, values, onSubmit, options = {}) {
-    modal.innerHTML = '';
+    // With `options.host` the form opens inside the page instead of a dialog.
+    const closeForm = options.host ? options.onClose : closeModal;
+    title = options.title || title;
+    (options.host || modal).innerHTML = '';
     const form = h('form', { class: 'modal-form', novalidate: false });
     form.innerHTML = `<div class="modal-head"><h2>${esc(title)}</h2><button class="btn ghost" type="button" data-close aria-label="${te('Close')}">${icon('x')}</button></div>${options.intro ? `<div class="modal-intro">${options.intro}</div>` : ''}<div class="modal-body"></div><div class="modal-error" hidden></div><div class="modal-foot"><button class="btn" type="button" data-close>${te('Cancel')}</button><button class="btn primary" type="submit">${esc(options.submitLabel || t('Save'))}</button></div>`;
     const body = $('.modal-body', form);
@@ -399,7 +415,7 @@
         body.append(confirmWrap);
       }
     }
-    $$('[data-close]', form).forEach(button => { button.onclick = closeModal; });
+    $$('[data-close]', form).forEach(button => { button.onclick = closeForm; });
     form.onsubmit = async event => {
       event.preventDefault();
       const data = {};
@@ -420,7 +436,7 @@
       try {
         const outcome = await onSubmit(data, form);
         if (outcome?.keepOpen) { submit.disabled = false; return; }
-        closeModal();
+        closeForm();
         if (outcome?.reveal) textModal(outcome.reveal.title, outcome.reveal.text, { copy: true, note: outcome.reveal.note });
         else if (outcome?.message !== null) showToast(outcome?.message || 'Saved');
         if (outcome?.refresh !== false) render();
@@ -430,8 +446,8 @@
         errorBox.hidden = false;
       }
     };
-    modal.append(form);
-    modal.showModal();
+    (options.host || modal).append(form);
+    if (!options.host) modal.showModal();
     const first = $('input:not([readonly]):not([type=checkbox]),textarea,select', form);
     first?.focus();
     if (options.onReady) options.onReady(form);
@@ -587,6 +603,6 @@
   window.UI = {
     S, $, $$, h, api, esc, enc, icon, t, te, showToast, pageHead, table, toggle, pager, formModal, confirmModal,
     promptModal, textModal, closeModal, loginView, bootAuthed, initLanguage, setLanguage, setRoutes, navigate, href, render,
-    randomPassword,
+    randomPassword, REGISTER,
   };
 })();

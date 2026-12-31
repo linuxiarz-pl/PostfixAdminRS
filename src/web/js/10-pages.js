@@ -16,7 +16,7 @@
   const mbFromBytes = bytes => Math.round(Number(bytes || 0) / multiplier());
   const lines = value => String(value || '').split(/[\n,;]+/).map(item => item.trim()).filter(Boolean);
   const yesNo = value => (value ? t('Yes') : t('No'));
-  const fmtDate = value => (value ? String(value).replace('T', ' ').slice(0, 16) : '—');
+  const fmtDate = value => (value ? String(value).replace('T', ' ').slice(0, 16) : '');
 
   function limitLabel(value) {
     const n = Number(value);
@@ -122,7 +122,7 @@
         `<tr class="clickable" data-href="${href(['virtual', row.domain])}"><td><a href="${href(['virtual', row.domain])}" class="mono">${esc(row.domain)}</a></td>
           <td>${usage(row.mailbox_count, row.mailboxes, { icon: 'mail' })}</td>
           <td>${usage(row.alias_count, row.aliases, { icon: 'forward' })}</td>
-          <td>${F('domain_quota') && F('quota') ? usage(row.quota_used_mb ?? row.quota_allocated_mb, row.quota, { icon: 'archive', label: `${row.quota_used_mb ?? row.quota_allocated_mb} / ${quotaLabelMb(row.quota)}` }) : '—'}</td>
+          <td>${F('domain_quota') && F('quota') ? usage(row.quota_used_mb ?? row.quota_allocated_mb, row.quota, { icon: 'archive', label: `${row.quota_used_mb ?? row.quota_allocated_mb} / ${quotaLabelMb(row.quota)}` }) : ''}</td>
           <td>${row.active ? `<span class="badge ok">${te('Active')}</span>` : `<span class="badge off">${te('Inactive')}</span>`}${row.backupmx ? ` <span class="badge">${te('Backup MX')}</span>` : ''}</td></tr>`),
       { head: `<span>${te('Your domains')}</span>${domains.length > top.length ? `<a href="${href('domains')}">${te('Show all ({n})', { n: domains.length })}</a>` : ''}`, empty: t('No domains yet.') });
     $$('tr[data-href]', content).forEach(row => { row.onclick = event => { if (!event.target.closest('a,button')) location.hash = row.dataset.href; }; });
@@ -140,11 +140,11 @@
       </div><div class="spacer"></div>
       <div class="panel"><div class="panel-head"><span>${te('Account')}</span>${canName ? `<button class="btn mini" id="editName">${icon('square-pen')}${te('Change name')}</button>` : ''}</div>
         <div class="facts panel-pad">
-          <div><span>${te('Name')}</span><strong>${esc(me.name || '—')}</strong></div>
+          <div><span>${te('Name')}</span><strong>${esc(me.name || '')}</strong></div>
           <div><span>${te('E-mail address')}</span><strong class="mono">${esc(me.username)}</strong></div>
           ${me.smtp_active == null ? '' : `<div><span>${te('Sending (SMTP)')}</span><strong>${yesNo(me.smtp_active)}</strong></div>`}
           ${F('password_expiration') ? `<div><span>${te('Password expires')}</span><strong>${me.password_expiry && !me.password_expiry.startsWith('9999') ? esc(fmtDate(me.password_expiry)) : te('Never')}</strong></div>` : ''}
-          <div><span>${te('Recovery e-mail')}</span><strong>${esc(me.email_other || '—')}</strong></div>
+          <div><span>${te('Recovery e-mail')}</span><strong>${esc(me.email_other || '')}</strong></div>
           <div><span>${te('Delivery')}</span><strong>${me.deliver_to_mailbox ? te('Stored in mailbox') : te('Forward only')}${me.forward_to.length ? ` + ${esc(me.forward_to.join(', '))}` : ''}</strong></div>
         </div></div>`;
     $('#editName', content)?.addEventListener('click', () => formModal(t('Change name'), [
@@ -315,12 +315,12 @@
     const mailboxTable = table(mbHeaders, mailboxes.items.map((row, index) => {
       const fwd = row.forward_to.length
         ? `${row.deliver_to_mailbox ? '' : `<span class="badge warn">${te('forward only')}</span> `}${row.forward_to.map(item => `<div class="mono">${esc(item)}</div>`).join('')}`
-        : '<span class="muted">—</span>';
+        : '';
       return `<tr data-mb="${index}"><td class="mono">${esc(row.username)}${row.smtp_active === false ? ` <span class="badge off" title="${te('Sending disabled')}">SMTP</span>` : ''}${row.totp_enabled ? ` <span class="badge" title="${te('Two-factor authentication enabled')}">2FA</span>` : ''}</td>
         <td>${esc(row.name)}</td>
         ${quota ? `<td>${mailboxUsage(row)}</td>` : ''}
         <td class="goto-cell">${fwd}</td>
-        ${F('vacation') ? `<td>${row.vacation_active ? `<span class="badge info">${te('Active')}</span>` : '<span class="muted">—</span>'}</td>` : ''}
+        ${F('vacation') ? `<td>${row.vacation_active ? `<span class="badge info">${te('Active')}</span>` : ''}</td>` : ''}
         ${F('password_expiration') ? `<td>${row.password_expired ? `<span class="badge warn">${te('expired')}</span>` : esc(row.password_expiry && !row.password_expiry.startsWith('9999') ? fmtDate(row.password_expiry) : t('Never'))}</td>` : ''}
         <td class="muted">${esc(fmtDate(row.modified))}</td>
         <td>${toggle(row.active, 'data-act="active"')}</td>
@@ -396,7 +396,7 @@
     });
   }
 
-  async function mailboxForm(domain, row = null) {
+  async function mailboxForm(domain, row = null, options = {}) {
     const hint = await api.get(`/mailboxes/quota-hint?domain=${enc(domain)}${row ? `&username=${enc(row.username)}` : ''}`);
     const quotaHelp = !hint.quota_enabled ? '' : (hint.allowed_mb > 0
       ? t('Maximum: {n} MB', { n: hint.allowed_mb })
@@ -439,7 +439,7 @@
       if (warnings) showToast(warnings, true);
       if (result.password) return { reveal: { title: t('Mailbox {m} created', { m: result.username }), text: result.password, note: t('Password – copy it now, it will not be shown again.') } };
       return { message: 'Mailbox created' };
-    });
+    }, options);
   }
 
   function forwardingForm(row, own = false) {
@@ -452,7 +452,7 @@
     });
   }
 
-  async function aliasForm(domain, row = null) {
+  async function aliasForm(domain, row = null, options = {}) {
     let stored = '';
     if (!row) {
       try { stored = (await api.get('/preferences')).find(item => item.key === 'alias_goto_default')?.value || ''; } catch { stored = ''; }
@@ -477,7 +477,7 @@
       await api.post('/aliases', { ...body, domain, local_part: data.local_part.trim().toLowerCase(), save_goto_default: data.save_goto_default });
       invalidateDomains();
       return { message: 'Alias created' };
-    });
+    }, options);
   }
 
   // ------------------------------------------------------------------ search
@@ -494,7 +494,7 @@
     const matchingDomains = domains.filter(row => row.domain.includes(q.toLowerCase()));
     content.innerHTML = pageHead(t('Search results for “{q}”', { q }), t('Searches addresses, names and forwarding targets in your domains')) +
       (matchingDomains.length ? `${table([t('Domain'), t('Mailboxes'), t('Aliases')], matchingDomains.map(row => `<tr><td><a class="mono" href="${href(['virtual', row.domain])}">${esc(row.domain)}</a></td><td>${row.mailbox_count}</td><td>${row.alias_count}</td></tr>`), { head: te('Domains') })}<div class="spacer"></div>` : '') +
-      table([t('E-mail address'), t('Name'), t('Forwarding'), t('Active')], mailboxes.items.map(row => `<tr><td><a class="mono" href="${href(['virtual', row.domain], { q: row.username })}">${esc(row.username)}</a></td><td>${esc(row.name)}</td><td class="goto-cell">${row.forward_to.map(item => `<div class="mono">${esc(item)}</div>`).join('') || '—'}</td><td>${yesNo(row.active)}</td></tr>`), { head: `${te('Mailboxes')} <span class="muted">(${mailboxes.total})</span>`, empty: t('No mailboxes found.') }) +
+      table([t('E-mail address'), t('Name'), t('Forwarding'), t('Active')], mailboxes.items.map(row => `<tr><td><a class="mono" href="${href(['virtual', row.domain], { q: row.username })}">${esc(row.username)}</a></td><td>${esc(row.name)}</td><td class="goto-cell">${row.forward_to.map(item => `<div class="mono">${esc(item)}</div>`).join('') || ''}</td><td>${yesNo(row.active)}</td></tr>`), { head: `${te('Mailboxes')} <span class="muted">(${mailboxes.total})</span>`, empty: t('No mailboxes found.') }) +
       '<div class="spacer"></div>' +
       table([t('Alias'), t('To'), t('Active')], aliases.items.map(row => `<tr><td><a class="mono" href="${href(['virtual', row.domain], { q: row.address.replace(/^@/, '') })}">${esc(row.catch_all ? `*@${row.domain}` : row.address)}</a></td><td class="goto-cell">${row.goto.map(item => `<div class="mono">${esc(item)}</div>`).join('')}</td><td>${yesNo(row.active)}</td></tr>`), { head: `${te('Aliases')} <span class="muted">(${aliases.total})</span>`, empty: t('No aliases found.') });
   }
@@ -505,8 +505,8 @@
     content.innerHTML = pageHead(t('Administrators'), t('Global and domain administrators'), `<button id="addAdmin" class="btn primary">${icon('plus')}${te('New administrator')}</button>`) +
       table([t('Administrator'), t('Role'), t('Domains'), ...(F('totp') ? ['2FA'] : []), t('Active'), ''], rows.map((row, index) => `<tr data-row="${index}"><td class="mono">${esc(row.username)}</td>
         <td>${row.superadmin ? `<span class="badge ok">${te('Global administrator')}</span>` : te('Domain administrator')}</td>
-        <td>${row.superadmin ? `<span class="muted">${te('all')}</span>${row.domains.length ? ` + ${row.domains.length}` : ''}` : (row.domains.map(d => `<span class="badge">${esc(d)}</span>`).join(' ') || '<span class="muted">—</span>')}</td>
-        ${F('totp') ? `<td>${row.totp_enabled ? '<span class="badge ok">TOTP</span>' : '—'}</td>` : ''}
+        <td>${row.superadmin ? `<span class="muted">${te('all')}</span>${row.domains.length ? ` + ${row.domains.length}` : ''}` : (row.domains.map(d => `<span class="badge">${esc(d)}</span>`).join(' ') || '')}</td>
+        ${F('totp') ? `<td>${row.totp_enabled ? '<span class="badge ok">TOTP</span>' : ''}</td>` : ''}
         <td>${toggle(row.active, 'data-act="active"', row.username !== S.me.username)}</td>
         <td class="actions-cell">${btn('edit', t('Edit'), 'square-pen')}${row.username !== S.me.username ? btn('delete', t('Delete'), 'trash', 'danger') : ''}</td></tr>`), { empty: t('No administrators.') });
     $('#addAdmin', content).onclick = () => adminForm(null, domains);
@@ -905,7 +905,7 @@
         <p class="muted small">${te('Keys')}: <span class="mono">${esc(status.key_dir)}</span><br>selector_map: <span class="mono">${esc(status.selector_map)}</span><br>path_map: <span class="mono">${esc(status.path_map)}</span></p>
         ${status.legacy_domains?.length ? `<div class="notice warning">${te('Legacy domain blocks found: {d}. Import them so that the maps can manage these domains.', { d: status.legacy_domains.join(', ') })}</div>` : ''}
         <div class="panel-actions">${hostActions}</div></div><div class="spacer"></div>` +
-      table([t('Domain'), t('Selector'), t('Private key'), t('File'), 'DNS', ''], status.entries.map((row, index) => `<tr data-row="${index}"><td class="mono">${esc(row.domain)}</td><td>${esc(row.selector)}</td><td class="mono path-cell" title="${esc(row.private_path)}">${esc(row.private_path)}</td><td>${row.private_exists ? '<span class="badge ok">OK</span>' : `<span class="badge warn">${te('missing')}</span>`}</td><td>${row.dns_record ? '<span class="badge ok">TXT</span>' : '—'}</td><td class="actions-cell">${row.dns_record ? btn('dns', 'DNS', 'file-text') : ''}${status.can_manage ? btn('unmap', t('Unmap'), 'link') + btn('purge', t('Delete key'), 'trash', 'danger') : ''}</td></tr>`), { empty: t('No Rspamd DKIM keys.') });
+      table([t('Domain'), t('Selector'), t('Private key'), t('File'), 'DNS', ''], status.entries.map((row, index) => `<tr data-row="${index}"><td class="mono">${esc(row.domain)}</td><td>${esc(row.selector)}</td><td class="mono path-cell" title="${esc(row.private_path)}">${esc(row.private_path)}</td><td>${row.private_exists ? '<span class="badge ok">OK</span>' : `<span class="badge warn">${te('missing')}</span>`}</td><td>${row.dns_record ? '<span class="badge ok">TXT</span>' : ''}</td><td class="actions-cell">${row.dns_record ? btn('dns', 'DNS', 'file-text') : ''}${status.can_manage ? btn('unmap', t('Unmap'), 'link') + btn('purge', t('Delete key'), 'trash', 'danger') : ''}</td></tr>`), { empty: t('No Rspamd DKIM keys.') });
     const defaultDomain = (S.me.domains || []).find(item => item !== 'ALL') || '';
     $('#rGenerate', content)?.addEventListener('click', () => formModal(t('Generate DKIM key'), [
       { name: 'domain', label: t('Domain'), required: true },
@@ -1090,5 +1090,8 @@
   window.UI.setRoutes(routeTable);
 
   // keep a reference for debugging in the console
-  window.PAGES = { overview, domainsPage, virtualPage, searchPage };
+  window.PAGES = {
+    overview, domainsPage, virtualPage, searchPage, mailboxForm, aliasForm, forwardingForm, aliasDomainForm, domainForm,
+    domainsCached, invalidateDomains, bindRows, btn, motd, lines, fmtDate, mbFromBytes, F, P, D, isAdmin, isUser,
+  };
 })();

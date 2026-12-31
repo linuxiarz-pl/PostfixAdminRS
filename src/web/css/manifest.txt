@@ -3,3 +3,4 @@
 20-app.css
 40-views.css
 30-responsive.css
+50-register.css

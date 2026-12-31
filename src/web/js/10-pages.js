@@ -899,14 +899,14 @@
     const global = isGlobal();
     const hostActions = global ? `<button id="rConfigure" class="btn">${icon('settings')}${te('Configure maps')}</button><button id="rImport" class="btn">${icon('download')}${te('Import existing configuration')}</button><button id="rTest" class="btn">${icon('check-circle')}${te('Test configuration')}</button>${status.reload_available ? `<button id="rReload" class="btn">${icon('refresh-cw')}${te('Reload Rspamd')}</button>` : ''}` : '';
     content.innerHTML = pageHead('DKIM', t('Signing keys used by Rspamd on this host'),
-      `<button id="rGenerate" class="btn primary">${icon('plus')}${te('Generate key')}</button><button id="rAdopt" class="btn">${icon('link')}${te('Use existing key')}</button>`) + tabs +
+      (status.can_manage ? `<button id="rGenerate" class="btn primary">${icon('plus')}${te('Generate key')}</button>` : '') + (global ? `<button id="rAdopt" class="btn">${icon('link')}${te('Use existing key')}</button>` : '')) + tabs +
       `<div class="panel panel-pad"><div class="status-line">${status.configured ? `<span class="badge ok">${te('Maps active')}</span>` : `<span class="badge warn">${te('Not configured')}</span>`}<span class="mono">${esc(status.signing_config)}</span></div>
         <p class="muted small">${te('Keys')}: <span class="mono">${esc(status.key_dir)}</span><br>selector_map: <span class="mono">${esc(status.selector_map)}</span><br>path_map: <span class="mono">${esc(status.path_map)}</span></p>
         ${status.legacy_domains?.length ? `<div class="notice warning">${te('Legacy domain blocks found: {d}. Import them so that the maps can manage these domains.', { d: status.legacy_domains.join(', ') })}</div>` : ''}
         <div class="panel-actions">${hostActions}</div></div><div class="spacer"></div>` +
-      table([t('Domain'), t('Selector'), t('Private key'), t('File'), 'DNS', ''], status.entries.map((row, index) => `<tr data-row="${index}"><td class="mono">${esc(row.domain)}</td><td>${esc(row.selector)}</td><td class="mono path-cell" title="${esc(row.private_path)}">${esc(row.private_path)}</td><td>${row.private_exists ? '<span class="badge ok">OK</span>' : `<span class="badge warn">${te('missing')}</span>`}</td><td>${row.dns_record ? '<span class="badge ok">TXT</span>' : '—'}</td><td class="actions-cell">${row.dns_record ? btn('dns', 'DNS', 'file-text') : ''}${btn('unmap', t('Unmap'), 'link')}${btn('purge', t('Delete key'), 'trash', 'danger')}</td></tr>`), { empty: t('No Rspamd DKIM keys.') });
+      table([t('Domain'), t('Selector'), t('Private key'), t('File'), 'DNS', ''], status.entries.map((row, index) => `<tr data-row="${index}"><td class="mono">${esc(row.domain)}</td><td>${esc(row.selector)}</td><td class="mono path-cell" title="${esc(row.private_path)}">${esc(row.private_path)}</td><td>${row.private_exists ? '<span class="badge ok">OK</span>' : `<span class="badge warn">${te('missing')}</span>`}</td><td>${row.dns_record ? '<span class="badge ok">TXT</span>' : '—'}</td><td class="actions-cell">${row.dns_record ? btn('dns', 'DNS', 'file-text') : ''}${status.can_manage ? btn('unmap', t('Unmap'), 'link') + btn('purge', t('Delete key'), 'trash', 'danger') : ''}</td></tr>`), { empty: t('No Rspamd DKIM keys.') });
     const defaultDomain = (S.me.domains || []).find(item => item !== 'ALL') || '';
-    $('#rGenerate', content).onclick = () => formModal(t('Generate DKIM key'), [
+    $('#rGenerate', content)?.addEventListener('click', () => formModal(t('Generate DKIM key'), [
       { name: 'domain', label: t('Domain'), required: true },
       { name: 'selector', label: t('Selector'), required: true },
       { name: 'bits', label: t('Key size'), type: 'select', options: [['2048', '2048'], ['3072', '3072'], ['4096', '4096']] },
@@ -915,13 +915,13 @@
     ], { domain: defaultDomain, selector: status.default_selector || 'mail', bits: String(status.key_bits || 2048), reload: true }, async data => {
       const result = await api.post('/rspamd-dkim/generate', { ...data, bits: Number(data.bits) });
       return { reveal: { title: `${result.selector}._domainkey.${result.domain}`, text: result.dns_record, note: t('Publish this DNS record.') } };
-    });
-    $('#rAdopt', content).onclick = () => formModal(t('Use existing key'), [
+    }));
+    $('#rAdopt', content)?.addEventListener('click', () => formModal(t('Use existing key'), [
       { name: 'domain', label: t('Domain'), required: true },
       { name: 'selector', label: t('Selector'), required: true },
       { name: 'private_path', label: t('Path of the private key'), required: true, wide: true, placeholder: `${status.key_dir}/example.org/mail.private` },
       { name: 'reload', label: t('Reload Rspamd afterwards'), type: 'checkbox' },
-    ], { domain: defaultDomain, selector: status.default_selector || 'mail', reload: true }, async data => { await api.post('/rspamd-dkim/adopt', data); return { message: 'Key mapped' }; });
+    ], { domain: defaultDomain, selector: status.default_selector || 'mail', reload: true }, async data => { await api.post('/rspamd-dkim/adopt', data); return { message: 'Key mapped' }; }));
     $('#rConfigure', content)?.addEventListener('click', async () => {
       try { await api.post('/rspamd-dkim/configure'); showToast('Rspamd maps configured'); render(); } catch (error) { showToast(error.message, true); }
     });
@@ -942,7 +942,7 @@
     bindRows(content, status.entries, 'data-row', {
       dns: row => textModal(`${row.selector}._domainkey.${row.domain}`, row.dns_record),
       unmap: async row => { if (!await confirmModal(t('Unmap key'), t('Remove {d} from the Rspamd maps? The key file stays on disk.', { d: row.domain }), { danger: false, confirmLabel: t('Unmap') })) return; await api.del(`/rspamd-dkim/${enc(row.domain)}`); render(); },
-      purge: async row => { if (!await confirmModal(t('Delete key'), t('Remove the mapping and delete the private key {d} / {s} from disk?', { d: row.domain, s: row.selector }))) return; await api.post(`/rspamd-dkim/${enc(row.domain)}/purge`, { reload: true }); render(); },
+      purge: async row => { if (!await confirmModal(t('Delete key'), t('Remove the mapping and delete the private key {d} / {s} from disk?', { d: row.domain, s: row.selector }))) return; const result = await api.post(`/rspamd-dkim/${enc(row.domain)}/purge`, { reload: true }); if (!result.files_deleted) showToast('Mapping removed. The key file was kept because it may belong to another domain.'); render(); },
     });
   }
 

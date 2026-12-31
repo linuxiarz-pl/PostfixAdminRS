@@ -199,6 +199,7 @@ UI = {
     "Keep messages on the server": "Pozostaw wiadomości na serwerze",
     "Key": "Klucz",
     "Key mapped": "Klucz podłączony",
+    "Mapping removed. The key file was kept because it may belong to another domain.": "Przypisanie usunięte. Plik klucza został, bo może należeć do innej domeny.",
     "Key size": "Długość klucza",
     "Keys": "Klucze",
     "Keys and signing table stored in the PostfixAdmin database (OpenDKIM)": "Klucze i tabela podpisywania w bazie PostfixAdmin (OpenDKIM)",
@@ -455,6 +456,15 @@ UI = {
 }
 
 SERVER = {
+    "Source server must be a host name or an IP address": "Serwer źródłowy musi być nazwą hosta lub adresem IP",
+    "Source port must be between 0 and 65535": "Port źródłowy musi być z zakresu od 0 do 65535",
+    "Unknown fetchmail protocol": "Nieznany protokół Fetchmail",
+    "Unknown fetchmail authentication type": "Nieznany typ uwierzytelniania Fetchmail",
+    "Mailbox, source user and folder must not contain quotes, backslashes or control characters": "Skrzynka, użytkownik i folder nie mogą zawierać cudzysłowów, apostrofów, odwrotnych ukośników ani znaków sterujących",
+    "Source password must not contain an apostrophe or control characters (fetchmail.pl cannot store them safely)": "Hasło źródłowe nie może zawierać apostrofu ani znaków sterujących (fetchmail.pl nie zapisze ich bezpiecznie)",
+    "Invalid SSL certificate path": "Nieprawidłowa ścieżka certyfikatu SSL",
+    "Invalid SSL fingerprint": "Nieprawidłowy odcisk certyfikatu SSL",
+    "Extra options and MDA must be a single line": "Opcje dodatkowe i MDA muszą być w jednym wierszu",
     "A stale alias-domain entry with this name exists; remove it first": "Istnieje osierocony wpis domeny aliasowej o tej nazwie; najpierw go usuń",
     "Account is disabled or no longer exists": "Konto jest wyłączone lub już nie istnieje",
     "Account no longer exists": "Konto już nie istnieje",

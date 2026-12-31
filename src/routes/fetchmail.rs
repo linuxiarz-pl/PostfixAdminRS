@@ -402,7 +402,105 @@ fn validate(state: &AppState, input: &FetchmailInput, creating: bool) -> AppResu
             "fetchmail extra options/MDA are disabled",
         ));
     }
+    validate_config_fields(input)
+}
+
+const PROTOCOLS: [&str; 5] = ["POP3", "IMAP", "POP2", "ETRN", "AUTO"];
+const AUTH_TYPES: [&str; 11] = [
+    "password",
+    "kerberos_v5",
+    "kerberos",
+    "kerberos_v4",
+    "gssapi",
+    "cram-md5",
+    "otp",
+    "ntlm",
+    "msn",
+    "ssh",
+    "any",
+];
+
+/// `ADDITIONS/fetchmail.pl` pastes these values into a generated fetchmailrc
+/// without escaping single quotes, so nothing that could end a token or a
+/// quoted string may be stored. Otherwise any mailbox user could add options
+/// such as `mda` and bypass `fetchmail_extra_options=false`.
+fn validate_config_fields(input: &FetchmailInput) -> AppResult<()> {
+    let bad = |message: &str| Err(AppError::bad_request(message));
+
+    if !valid_server(&input.src_server) {
+        return bad("Source server must be a host name or an IP address");
+    }
+    if !(0..=65535).contains(&input.src_port.unwrap_or(0)) {
+        return bad("Source port must be between 0 and 65535");
+    }
+    if !PROTOCOLS.contains(&input.protocol.as_deref().unwrap_or("POP3")) {
+        return bad("Unknown fetchmail protocol");
+    }
+    if !AUTH_TYPES.contains(&input.src_auth.as_deref().unwrap_or("password")) {
+        return bad("Unknown fetchmail authentication type");
+    }
+    if [&input.mailbox, &input.src_user, &input.src_folder]
+        .iter()
+        .any(|value| !safe_in_quotes(value))
+    {
+        return bad(
+            "Mailbox, source user and folder must not contain quotes, backslashes or control characters",
+        );
+    }
+    // The script escapes `"` and `\` in the password, but not `'`.
+    if input
+        .src_password
+        .chars()
+        .any(|c| c == '\'' || c.is_control())
+    {
+        return bad(
+            "Source password must not contain an apostrophe or control characters (fetchmail.pl cannot store them safely)",
+        );
+    }
+    if !input.sslcertpath.is_empty()
+        && !(input.sslcertpath.starts_with('/')
+            && input
+                .sslcertpath
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b)))
+    {
+        return bad("Invalid SSL certificate path");
+    }
+    if !input
+        .sslfingerprint
+        .bytes()
+        .all(|b| b.is_ascii_hexdigit() || b == b':')
+    {
+        return bad("Invalid SSL fingerprint");
+    }
+    if input
+        .extra_options
+        .chars()
+        .chain(input.mda.chars())
+        .any(char::is_control)
+    {
+        return bad("Extra options and MDA must be a single line");
+    }
     Ok(())
+}
+
+fn valid_server(value: &str) -> bool {
+    value.parse::<std::net::IpAddr>().is_ok()
+        || (value.len() <= 253
+            && value.split('.').all(|label| {
+                (1..=63).contains(&label.len())
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            }))
+}
+
+fn safe_in_quotes(value: &str) -> bool {
+    !value
+        .chars()
+        .any(|c| matches!(c, '\'' | '"' | '\\') || c.is_control())
 }
 
 async fn assert_mailbox(state: &AppState, username: &str) -> AppResult<()> {
@@ -452,6 +550,70 @@ fn map(row: &sqlx::any::AnyRow) -> FetchmailSummary {
 fn encode_src_password(password: &str) -> String {
     use base64::Engine as _;
     base64::engine::general_purpose::STANDARD.encode(password.as_bytes())
+}
+
+#[cfg(test)]
+mod validation_tests {
+    use super::validate_config_fields;
+    use crate::models::FetchmailInput;
+
+    fn input(changes: serde_json::Value) -> FetchmailInput {
+        let mut value = serde_json::json!({
+            "mailbox": "user@example.test", "src_server": "mail.example.org", "src_port": 993,
+            "src_auth": "password", "src_user": "user name@example.org", "src_password": "pa\"ss\\w $#",
+            "src_folder": "INBOX/Moje dokumenty", "protocol": "IMAP", "active": true,
+            "sslcertpath": "/etc/ssl/certs", "sslfingerprint": "AA:bb:09"
+        });
+        for (key, item) in changes.as_object().expect("object") {
+            value[key] = item.clone();
+        }
+        serde_json::from_value(value).expect("valid input")
+    }
+
+    #[test]
+    fn accepts_ordinary_entries() {
+        for changes in [
+            serde_json::json!({}),
+            serde_json::json!({"src_server": "192.0.2.1"}),
+            serde_json::json!({"src_server": "2001:db8::1"}),
+            serde_json::json!({"src_server": "localhost", "src_port": null, "protocol": null, "src_auth": null}),
+            serde_json::json!({"sslcertpath": "", "sslfingerprint": "", "src_password": ""}),
+        ] {
+            assert!(
+                validate_config_fields(&input(changes.clone())).is_ok(),
+                "{changes}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_fetchmailrc_injection() {
+        for (field, value) in [
+            ("src_user", "x' there mda \"/usr/bin/id\""),
+            ("src_user", "x\nmda /usr/bin/id"),
+            ("src_user", "x\\"),
+            ("src_password", "p' mda \"/usr/bin/id\" #"),
+            ("src_password", "p\nq"),
+            ("src_folder", "INBOX' mda id"),
+            ("src_server", "mail.example.org mda id"),
+            ("src_server", "mail.example.org\nmda"),
+            ("src_server", "-x.example.org"),
+            ("src_server", ""),
+            ("protocol", "IMAP mda id"),
+            ("src_auth", "password mda id"),
+            ("sslcertpath", "/etc/ssl mda id"),
+            ("sslfingerprint", "AA\" mda id"),
+            ("mda", "a\nb"),
+            ("extra_options", "a\nb"),
+            ("mailbox", "o'x@example.test"),
+        ] {
+            assert!(
+                validate_config_fields(&input(serde_json::json!({field: value}))).is_err(),
+                "{field}: {value:?}"
+            );
+        }
+        assert!(validate_config_fields(&input(serde_json::json!({"src_port": 70000}))).is_err());
+    }
 }
 
 #[cfg(test)]

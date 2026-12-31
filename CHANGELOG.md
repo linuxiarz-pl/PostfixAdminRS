@@ -1,5 +1,12 @@
 # Changelog
 
+## Niewydane
+
+### Bezpieczeństwo
+- Fetchmail: pola wpisu są sprawdzane przed zapisem, więc nie da się nimi dopisać opcji (np. `mda`) do konfiguracji generowanej przez `fetchmail.pl`. Login, folder i skrzynka nie mogą zawierać cudzysłowów, apostrofów ani odwrotnych ukośników, a hasło apostrofu. Istniejące wpisy nie są zmieniane, trzeba je przejrzeć ręcznie.
+- Rspamd DKIM: administrator domeny może generować, odłączać i usuwać klucze tylko przy `dkim_all_admins = true`. Podłączanie istniejącego klucza jest dostępne tylko dla globalnego administratora.
+- Rspamd DKIM: usunięcie klucza nie kasuje pliku, którego używa inna domena.
+
 ## 0.1.0
 
 Logika dopasowana do PostfixAdmin 4.0.5 / master, przygotowanie do pracy produkcyjnej.

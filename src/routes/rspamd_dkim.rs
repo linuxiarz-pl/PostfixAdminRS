@@ -87,6 +87,7 @@ pub struct RspamdDkimStatus {
     key_bits: u16,
     reload_available: bool,
     development_mock: bool,
+    can_manage: bool,
     legacy_domains: Vec<String>,
     entries: Vec<RspamdDkimEntry>,
 }
@@ -255,6 +256,7 @@ pub async fn list(
         key_bits: cfg.key_bits,
         reload_available: !cfg.reload_command.is_empty(),
         development_mock: cfg.dev_mock,
+        can_manage: can_manage(&state, &session),
         legacy_domains,
         entries,
     }))
@@ -283,7 +285,7 @@ pub async fn generate(
     Json(mut input): Json<GenerateInput>,
 ) -> AppResult<Json<serde_json::Value>> {
     let session = routes::mutation_session(&state, &jar, &headers).await?;
-    session.require_admin()?;
+    require_manager(&state, &session)?;
     let cfg = &state.config.rspamd_dkim;
     require_enabled(cfg)?;
     input.domain = validation::domain(&input.domain)?;
@@ -448,7 +450,8 @@ pub async fn adopt(
     Json(mut input): Json<AdoptInput>,
 ) -> AppResult<Json<serde_json::Value>> {
     let session = routes::mutation_session(&state, &jar, &headers).await?;
-    session.require_admin()?;
+    // The path may point at any key under key_dir, also one of another domain.
+    session.require_global()?;
     let cfg = &state.config.rspamd_dkim;
     require_enabled(cfg)?;
     input.domain = validation::domain(&input.domain)?;
@@ -498,7 +501,7 @@ pub async fn unmap(
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
     let session = routes::mutation_session(&state, &jar, &headers).await?;
-    session.require_admin()?;
+    require_manager(&state, &session)?;
     let cfg = &state.config.rspamd_dkim;
     require_enabled(cfg)?;
     let domain = validation::domain(&domain)?;
@@ -533,7 +536,7 @@ pub async fn purge(
     Json(input): Json<ActionInput>,
 ) -> AppResult<Json<serde_json::Value>> {
     let session = routes::mutation_session(&state, &jar, &headers).await?;
-    session.require_admin()?;
+    require_manager(&state, &session)?;
     let cfg = &state.config.rspamd_dkim;
     require_enabled(cfg)?;
     let domain = validation::domain(&domain)?;
@@ -542,10 +545,28 @@ pub async fn purge(
     let mut selectors = read_map(Path::new(&cfg.selector_map)).await?;
     let mut paths = read_map(Path::new(&cfg.path_map)).await?;
     let mapped = paths.remove(&domain);
-    selectors.remove(&domain);
+    let selector = selectors
+        .remove(&domain)
+        .unwrap_or_else(|| cfg.default_selector.clone());
     write_maps_and_test(cfg, &selectors, &paths).await?;
+    let mut files_deleted = false;
     if let Some(path) = mapped {
-        remove_managed_key_file(cfg, Path::new(&path)).await?;
+        let path = expand_path(&path, &domain, &selector);
+        if key_belongs_only_to(
+            cfg,
+            &path,
+            &domain,
+            session.role.is_global(),
+            &selectors,
+            &paths,
+        )
+        .await
+        {
+            remove_managed_key_file(cfg, &path).await?;
+            files_deleted = true;
+        } else {
+            tracing::warn!(%domain, path = %path.display(), "DKIM key file kept: it may belong to another domain");
+        }
     }
     let reload = if input.reload {
         reload_rspamd(cfg).await?
@@ -563,7 +584,7 @@ pub async fn purge(
         )
         .await;
     Ok(Json(
-        serde_json::json!({"ok":true,"reload":reload,"files_deleted":true}),
+        serde_json::json!({"ok":true,"reload":reload,"files_deleted":files_deleted}),
     ))
 }
 
@@ -749,6 +770,63 @@ pub async fn reload(
     Ok(Json(
         serde_json::json!({"ok":true,"config_test":test,"reload":reload}),
     ))
+}
+
+/// Same rule as the PostfixAdmin DKIM tables: domain administrators may change
+/// keys only with `dkim_all_admins`.
+fn can_manage(state: &AppState, session: &crate::auth::Session) -> bool {
+    session.role.is_global() || (session.role.is_admin() && state.config.features.dkim_all_admins)
+}
+
+fn require_manager(state: &AppState, session: &crate::auth::Session) -> AppResult<()> {
+    if can_manage(state, session) {
+        Ok(())
+    } else {
+        session.require_global()
+    }
+}
+
+fn expand_path(raw: &str, domain: &str, selector: &str) -> PathBuf {
+    PathBuf::from(
+        raw.replace("$domain", domain)
+            .replace("$selector", selector),
+    )
+}
+
+/// `selectors` and `paths` are the maps without `domain`. A domain administrator
+/// may delete only files in `key_dir/<domain>/`; nobody may delete a file that
+/// another domain still signs with.
+async fn key_belongs_only_to(
+    cfg: &RspamdDkimConfig,
+    path: &Path,
+    domain: &str,
+    global: bool,
+    selectors: &BTreeMap<String, String>,
+    paths: &BTreeMap<String, String>,
+) -> bool {
+    let key = fs::canonicalize(path)
+        .await
+        .unwrap_or_else(|_| path.to_path_buf());
+    if !global {
+        let own_dir = Path::new(&cfg.key_dir).join(domain);
+        match fs::canonicalize(&own_dir).await {
+            Ok(own_dir) if key.starts_with(&own_dir) => {}
+            _ => return false,
+        }
+    }
+    let others: BTreeSet<&String> = selectors.keys().chain(paths.keys()).collect();
+    for other in others {
+        let selector = selectors.get(other).unwrap_or(&cfg.default_selector);
+        let used = match paths.get(other) {
+            Some(raw) => expand_path(raw, other, selector),
+            None => default_private_path(cfg, other, selector),
+        };
+        let used = fs::canonicalize(&used).await.unwrap_or(used);
+        if used == key {
+            return false;
+        }
+    }
+    true
 }
 
 fn require_enabled(cfg: &RspamdDkimConfig) -> AppResult<()> {
@@ -1322,4 +1400,48 @@ async fn remove_managed_key_file(cfg: &RspamdDkimConfig, path: &Path) -> AppResu
         let _ = fs::remove_dir(parent).await;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn purge_keeps_keys_of_other_domains() {
+        let root = std::env::temp_dir().join(format!("pa-rs-dkim-{}", std::process::id()));
+        for domain in ["own.test", "victim.test"] {
+            std::fs::create_dir_all(root.join(domain)).expect("key directory");
+            std::fs::write(root.join(domain).join("mail.private"), "key").expect("key file");
+        }
+        let cfg = RspamdDkimConfig {
+            key_dir: root.to_string_lossy().into_owned(),
+            ..RspamdDkimConfig::default()
+        };
+        let own = root.join("own.test/mail.private");
+        let victim = root.join("victim.test/mail.private");
+        let none = BTreeMap::new();
+        let mapped = BTreeMap::from([(
+            "victim.test".to_string(),
+            victim.to_string_lossy().into_owned(),
+        )]);
+        let selector = BTreeMap::from([("victim.test".to_string(), "mail".to_string())]);
+        let template = BTreeMap::from([(
+            "victim.test".to_string(),
+            format!("{}/$domain/$selector.private", root.display()),
+        )]);
+
+        let own_ok = key_belongs_only_to(&cfg, &own, "own.test", false, &selector, &mapped).await;
+        let foreign = key_belongs_only_to(&cfg, &victim, "own.test", false, &none, &none).await;
+        let shared = key_belongs_only_to(&cfg, &victim, "own.test", true, &selector, &mapped).await;
+        let by_template =
+            key_belongs_only_to(&cfg, &victim, "own.test", true, &selector, &template).await;
+        let unused = key_belongs_only_to(&cfg, &victim, "own.test", true, &none, &none).await;
+        std::fs::remove_dir_all(&root).expect("cleanup");
+
+        assert!(own_ok);
+        assert!(!foreign, "domain admin must not delete a foreign key");
+        assert!(!shared, "a key another domain uses must stay");
+        assert!(!by_template, "templates in the path map must be expanded");
+        assert!(unused);
+    }
 }

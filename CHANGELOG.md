@@ -5,6 +5,7 @@
 ### Interfejs
 - Wraca układ z menu po lewej i listą wirtualną: osobne tabele domen aliasowych, aliasów i skrzynek, z przyciskami i przełącznikiem aktywności w wierszu oraz datą zmiany.
 - Tabele są zwarte, jeden wiersz na adres i na domenę, bez kart z liczbami. Na jednej stronie listy mieści się do 100 adresów.
+- Nowe kolory: zielony akcent, białe panele na jasnym tle, przełączniki aktywności i kolorowe paski zajętości, w jasnym i ciemnym motywie.
 - Telefon: przyciski są w wierszu adresu, nagłówek zajmuje jeden rząd.
 - Usunięty wygląd „Rejestr” i przełącznik wyglądu.
 

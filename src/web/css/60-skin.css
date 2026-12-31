@@ -1,0 +1,96 @@
+/* Colour and shape on top of the compact layout: white panels, green accent, switches and tags. */
+html:root{
+  .btn,input,select,textarea{border-radius:6px}
+  .btn{border-color:var(--line2)}
+  .btn:hover{background:var(--hover);border-color:var(--accent)}
+  .btn.primary{border-color:var(--accent)}
+  .btn.primary:hover{background:color-mix(in srgb,var(--accent) 86%,var(--text))}
+  .link:hover,.content a:hover{color:var(--accent2)}
+  .link.danger:hover{color:var(--danger)}
+  .btn.danger{border-color:transparent}
+  .toast{border-radius:8px}
+
+  .brand{gap:9px}
+  .brand>svg{display:block;width:21px;height:21px}
+  .top-actions .btn:hover{background:var(--barfield)}
+
+  .body{grid-template-columns:190px minmax(0,1fr)}
+  .sidebar{padding:8px;border-right:1px solid var(--line)}
+  .nav-section{padding:10px 10px 3px}
+  .nav a{min-height:29px;padding:3px 10px;border:0;border-radius:6px}
+  .nav a:hover{background:var(--hover)}
+  .nav a.active{background:var(--selected);color:var(--accent2)}
+  .nav a.active .icon{color:var(--accent2)}
+  .content{padding:12px 18px 20px}
+
+  .panel{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--panel);margin-bottom:12px}
+  .panel-head{padding:7px 10px 7px 12px}
+  .panel-pad{padding:10px 12px}
+  .pager{padding:8px 12px;border-top:1px solid var(--line)}
+  thead th{background:var(--panel2);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+  .panel>.table-wrap:first-child thead th{border-top:0}
+  tbody tr:last-child td{border-bottom:0}
+  tbody tr:hover{background:var(--hover)}
+  .list :is(th,td):first-child,.domain-table :is(th,td):first-child{padding-left:12px}
+  .list td{padding-top:2px;padding-bottom:2px}
+  .list th{padding-left:8px;padding-right:8px}
+
+  .list-mb :is(th,td):not(:first-child){padding-left:6px;padding-right:6px}
+  .c-quota span{min-width:100px;margin-right:4px}
+  .c-name{white-space:nowrap}
+
+  .badge:not(.toggle){padding:0 7px;border-radius:5px;background:var(--panel3);color:var(--muted);font-size:12px;line-height:19px}
+  .badge.info,.badge.ok:not(.toggle){background:var(--tint);color:var(--accent2)}
+  .badge.warn{background:var(--warntint);color:var(--warn)}
+  .badge+.badge{margin-left:4px}
+  /* The label stays in the button for screen readers, the switch replaces it on screen. */
+  button.badge.toggle{position:relative;display:inline-block;width:30px;height:17px;padding:0;border-radius:9px;background:var(--line2);font-size:0;vertical-align:middle}
+  button.badge.toggle::after{content:"";position:absolute;inset:-3px -6px}
+  button.badge.toggle::before{content:"";position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;background:var(--panel);transition:left .12s}
+  button.badge.toggle.ok{background:var(--accent)}
+  button.badge.toggle.ok::before{left:15px}
+
+  .progress-track,.progress-track::-webkit-progress-bar,.progress-track::-webkit-progress-value{border-radius:3px}
+  .progress-track{height:6px;overflow:hidden}
+  .progress-track::-webkit-progress-value{background:var(--accent)}
+  .progress-track::-moz-progress-bar{border-radius:3px;background:var(--accent)}
+  .progress-track.high::-webkit-progress-value{background:var(--danger)}
+  .progress-track.high::-moz-progress-bar{background:var(--danger)}
+  .actions-cell .action-btn:not(.danger){color:var(--muted)}
+  .actions-cell .action-btn:not(.danger):hover{color:var(--accent2);background:var(--tint)}
+  .actions-cell .action-btn.danger:hover{background:var(--dangertint);border-color:transparent}
+
+  .card{padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+  .cards{gap:12px;margin-bottom:12px}
+  .notice{border:0;border-radius:8px;background:var(--tint)}
+  dialog{border:0;border-radius:12px}
+  .own{padding:14px 20px 8px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+  .login-view{background:var(--bg)}
+  .login-panel{border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px var(--shadow)}
+  .login-brand svg{display:block;color:var(--accent)}
+}
+@media(prefers-reduced-motion:reduce){html:root button.badge.toggle::before{transition:none}}
+@media(max-width:900px){html:root{
+  .body{grid-template-columns:minmax(0,1fr)}
+  .nav a{min-height:38px}
+  .content{padding:10px 10px 24px}
+}}
+@media(max-width:600px){html:root{
+  .brand>svg{display:none}
+  .panel-head{flex-wrap:nowrap}
+  .list-alias .compact-select{width:112px;min-width:0}
+  .c-addr .badge:not(.toggle){padding:0 5px;font-size:11px;line-height:17px}
+  .c-quota span{min-width:0}
+  .c-name{white-space:normal}
+  .panel-head{padding:6px 8px 6px 12px}
+  .list tbody{border-top:1px solid var(--line)}
+  .list tr{padding-left:12px;padding-right:84px}
+  .list tr:last-child{border-bottom:0}
+  .list-mb tr{padding-right:154px}
+  .list td,.list td:first-child,.list-mb td:not(:first-child){padding:0}
+  .list td.actions-cell{right:6px}
+  .list .c-active{white-space:nowrap}
+  .domain-table :is(th,td):first-child{padding-left:12px}
+  .domain-table :is(th,td):last-child{padding-right:6px}
+  .own{padding:12px 14px 4px}
+}}

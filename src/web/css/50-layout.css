@@ -1,6 +1,6 @@
 /* The interface. `html:root` outranks the theme tokens in 00-tokens.css. */
-html:root{--bg:#0f171d;--panel:#0f171d;--panel2:#16212a;--panel3:#1b2832;--sidebar:#141e26;--line:#2b3a45;--line2:#5d707d;--text:#e8eef1;--muted:#a3b3bd;--subtle:#93a4af;--accent:#e8eef1;--accent2:#93bdf5;--accentink:#13212b;--danger:#ff8b94;--warn:#f0b45c;--success:#a3b3bd;--field:#121c23;--selected:#0f171d;--hover:#16212a;--shadow:rgba(0,0,0,.4);--bar:#080e12;--rule:#e8eef1;--track:#2b3a45;--r:0;--control:34px;--head:"IBM Plex Sans Condensed","Roboto Condensed","Arial Narrow","Liberation Sans Narrow",ui-sans-serif,system-ui,sans-serif}
-html:root[data-theme=light]{--bg:#fff;--panel:#fff;--panel2:#eef2f3;--panel3:#eef2f3;--sidebar:#eef2f3;--line:#d3dbdf;--line2:#51616c;--text:#13212b;--muted:#51616c;--subtle:#51616c;--accent:#13212b;--accent2:#1d4f91;--accentink:#fff;--danger:#b8152b;--warn:#8a5200;--success:#51616c;--field:#fff;--selected:#fff;--hover:#f0f4f6;--shadow:rgba(19,33,43,.25);--bar:#13212b;--rule:#13212b;--track:#d5dde1}
+html:root{--bg:#101816;--panel:#17211e;--panel2:#1d2926;--panel3:#22302c;--sidebar:#131d1a;--line:#2a3935;--line2:#5c726b;--text:#e6efec;--muted:#a2b5ae;--subtle:#93a7a0;--accent:#5fd0b0;--accent2:#7bdcc0;--accentink:#06231c;--danger:#ff8d8d;--warn:#f0c06a;--success:#7bdcc0;--field:#121b19;--selected:#1f3a33;--hover:#1c2925;--shadow:rgba(0,0,0,.4);--bar:#0a1210;--barfield:#1a2825;--rule:#2a3935;--track:#2d3f3a;--tint:#1f3a33;--warntint:#3a2f17;--dangertint:#402326;--r:8px;--control:34px;--head:"IBM Plex Sans Condensed","Roboto Condensed","Arial Narrow","Liberation Sans Narrow",ui-sans-serif,system-ui,sans-serif}
+html:root[data-theme=light]{--bg:#f1f5f3;--panel:#fff;--panel2:#f1f5f3;--panel3:#e8efec;--sidebar:#fff;--line:#dee7e3;--line2:#7b8f88;--text:#14231f;--muted:#53665f;--subtle:#53665f;--accent:#0b6b57;--accent2:#0b6b57;--accentink:#fff;--danger:#b3242f;--warn:#855300;--success:#0b6b57;--field:#fff;--selected:#dcf0e9;--hover:#f2f8f5;--shadow:rgba(12,50,42,.16);--bar:#0c4539;--barfield:#1a5a4b;--rule:#dee7e3;--track:#dbe6e2;--tint:#dcf0e9;--warntint:#fbeecb;--dangertint:#fbe1e2}
 html:root{
   body{font-size:14px}
   .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -25,9 +25,9 @@ html:root{
   .brand{font:700 17px var(--head)}
   .brand>svg{display:none}.brand svg{color:#fff}
   .search{max-width:420px}
-  .search input{height:30px;min-height:30px;padding-left:32px;border-color:#51616c;background:#1d2e3a;color:#fff}
-  .search input::placeholder{color:#b9c5cb;opacity:1}
-  .search svg{top:7px;left:9px;color:#b9c5cb}
+  .search input{height:30px;min-height:30px;padding-left:32px;border-color:transparent;background:var(--barfield);color:#fff}
+  .search input::placeholder{color:#c4d6d0;opacity:1}
+  .search svg{top:7px;left:9px;color:#c4d6d0}
   .top-actions{gap:8px;color:#fff}
   .top-actions .btn{min-height:30px;padding:2px 7px;border-color:transparent;background:transparent;color:#fff;outline:0;font-weight:400}
   .top-actions .btn:focus-visible{outline:2px solid #fff}

@@ -1,6 +1,6 @@
 /* The interface. `html:root` outranks the theme tokens in 00-tokens.css. */
-html:root{--bg:#101816;--panel:#17211e;--panel2:#1d2926;--panel3:#22302c;--sidebar:#131d1a;--line:#2a3935;--line2:#5c726b;--text:#e6efec;--muted:#a2b5ae;--subtle:#93a7a0;--accent:#5fd0b0;--accent2:#7bdcc0;--accentink:#06231c;--danger:#ff8d8d;--warn:#f0c06a;--success:#7bdcc0;--field:#121b19;--selected:#1f3a33;--hover:#1c2925;--shadow:rgba(0,0,0,.4);--bar:#0a1210;--barfield:#1a2825;--rule:#2a3935;--track:#2d3f3a;--tint:#1f3a33;--warntint:#3a2f17;--dangertint:#402326;--r:8px;--control:34px;--head:"IBM Plex Sans Condensed","Roboto Condensed","Arial Narrow","Liberation Sans Narrow",ui-sans-serif,system-ui,sans-serif}
-html:root[data-theme=light]{--bg:#f1f5f3;--panel:#fff;--panel2:#f1f5f3;--panel3:#e8efec;--sidebar:#fff;--line:#dee7e3;--line2:#7b8f88;--text:#14231f;--muted:#53665f;--subtle:#53665f;--accent:#0b6b57;--accent2:#0b6b57;--accentink:#fff;--danger:#b3242f;--warn:#855300;--success:#0b6b57;--field:#fff;--selected:#dcf0e9;--hover:#f2f8f5;--shadow:rgba(12,50,42,.16);--bar:#0c4539;--barfield:#1a5a4b;--rule:#dee7e3;--track:#dbe6e2;--tint:#dcf0e9;--warntint:#fbeecb;--dangertint:#fbe1e2}
+html:root{--bg:#17191a;--panel:#17191a;--panel2:#1f2224;--panel3:#26292b;--sidebar:#1c1f20;--line:#303436;--line2:#666d70;--text:#e9ebeb;--muted:#a7adaf;--subtle:#a7adaf;--accent:#2c7a63;--accent2:#e9ebeb;--accentink:#fff;--danger:#f28b82;--warn:#e3b566;--success:#a7adaf;--field:#1c1f20;--selected:#2b2f31;--hover:#1e2122;--shadow:rgba(0,0,0,.4);--bar:#0f1111;--barfield:#232728;--rule:#666d70;--track:#363b3d;--r:3px;--control:34px;--head:"IBM Plex Sans Condensed","Roboto Condensed","Arial Narrow","Liberation Sans Narrow",ui-sans-serif,system-ui,sans-serif}
+html:root[data-theme=light]{--bg:#fff;--panel:#fff;--panel2:#f4f4f2;--panel3:#ebebe8;--sidebar:#f4f4f2;--line:#dfdfdb;--line2:#83857f;--text:#1c1e1d;--muted:#5b5f5c;--subtle:#5b5f5c;--accent:#17594a;--accent2:#1c1e1d;--accentink:#fff;--danger:#b3242f;--warn:#855300;--success:#5b5f5c;--field:#fff;--selected:#e3e3df;--hover:#f7f7f5;--shadow:rgba(0,0,0,.2);--bar:#17443a;--barfield:#28564b;--rule:#83857f;--track:#dcdcd7}
 html:root{
   body{font-size:14px}
   .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -17,8 +17,8 @@ html:root{
   .badge{border:0;padding:0;border-radius:0;font-size:13px}
   .badge+.badge{margin-left:8px}
   button.badge.toggle{color:var(--accent2);font-weight:400}
-  .toast{border:0;border-left:5px solid var(--accent2);background:var(--bar);color:#fff;font-size:14px}
-  .toast.error{border-color:var(--danger);color:#fff}
+  .toast{border:0;background:var(--bar);color:#fff;font-size:14px}
+  .toast.error{background:#8f1f29;color:#fff}
 
   .shell{grid-template-rows:auto minmax(0,1fr)}
   .topbar{grid-template-columns:auto minmax(0,1fr) auto;gap:24px;min-height:0;padding:5px 16px;border:0;background:var(--bar);color:#fff}
@@ -40,9 +40,9 @@ html:root{
   .sidebar{padding:6px 0;border:0}
   .nav{padding:0}
   .nav-section{margin:0;padding:8px 14px 2px;font-size:12px;font-weight:600;letter-spacing:0;text-transform:none;color:var(--muted)}
-  .nav a{height:auto;min-height:27px;margin:0;padding:3px 14px;gap:9px;border:0;border-left:3px solid transparent;border-radius:0;font-size:14px;color:var(--text)}
+  .nav a{height:auto;min-height:27px;margin:0;padding:3px 14px;gap:9px;border:0;border-radius:0;font-size:14px;color:var(--text)}
   .nav a .icon{width:15px;height:15px;color:var(--muted)}
-  .nav a.active{background:var(--selected);border-color:var(--danger);font-weight:600}
+  .nav a.active{background:var(--selected);font-weight:600}
   .content{padding:8px 16px 20px}
   .page-head{align-items:center;flex-wrap:wrap;gap:6px 16px;margin-bottom:8px}
   .page-head>div:first-child{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px;min-width:0}
@@ -101,7 +101,7 @@ html:root{
   .card .k,.section-title,.facts span,.field-label,.field span,.field-help,.list-summary,.small,.notice{font-size:13px;letter-spacing:0;text-transform:none}
   .card .v{font-size:16px;font-weight:600}
   .field-label{color:var(--text);font-weight:600}
-  .notice{border:0;border-left:5px solid var(--line2)}
+  .notice{border:1px solid var(--line)}
   .checkbox-row{min-height:28px}.checkbox-row span{font-size:14px;color:var(--text);font-weight:400}
   .checkbox-row input{width:17px;height:17px;accent-color:var(--accent)}
   .backend-tabs{border:0;padding:0;background:none}.backend-tab{border-radius:0}.backend-info{font-size:13px;border:0}

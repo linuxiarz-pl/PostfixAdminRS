@@ -1,5 +1,11 @@
 # Changelog
 
+## Niewydane
+
+### Interfejs
+- Spokojniejszy wygląd: bez kolorowych pasków z boku, zaokrąglonych paneli, pigułek i miętowych podświetleń. Tabele leżą wprost na stronie, a zieleń zostaje w nagłówku i na głównych przyciskach.
+- Aktywność adresu to pole wyboru, a czerwień oznacza tylko błąd, usuwanie albo prawie pełną skrzynkę.
+
 ## 0.1.3
 
 ### Interfejs

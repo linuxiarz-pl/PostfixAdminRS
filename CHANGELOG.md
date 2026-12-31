@@ -1,10 +1,11 @@
 # Changelog
 
-## Niewydane
+## 0.1.2
 
 ### Interfejs
 - Nowy wygląd „Rejestr”: skrzynki i aliasy domeny na jednej liście z informacją, dokąd trafia poczta, edycja w wierszu, filtr adresów wymagających uwagi i prostszy panel użytkownika.
 - Dotychczasowy wygląd jest dostępny pod linkiem „Widok klasyczny” w nagłówku. Wybór zapisuje się w przeglądarce.
+- Telefon: lista domen mieści się na ekranie, a menu ma przełącznik wyglądu i wybór języka (także w widoku klasycznym).
 
 ## 0.1.1
 

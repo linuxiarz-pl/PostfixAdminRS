@@ -6,7 +6,7 @@
   "0 = unlimited": "0 = bez limitu",
   "6-digit code": "Kod 6-cyfrowy",
   "6-digit code from your authenticator app": "6-cyfrowy kod z aplikacji uwierzytelniającej",
-  "@{domain} — use * for a catch-all alias": "@{domain} — wpisz *, aby utworzyć alias catch-all",
+  "@{domain}, use * for a catch-all alias": "@{domain}, wpisz *, aby utworzyć alias catch-all",
   "A catch-all may forward to a whole domain: @otherdomain.tld": "Alias catch-all może przekazywać na całą domenę: @innadomena.pl",
   "A one-time code will be sent to the alternative e-mail address stored for the account.": "Jednorazowy kod zostanie wysłany na alternatywny adres e-mail zapisany dla konta.",
   "A stale alias-domain entry with this name exists; remove it first": "Istnieje osierocony wpis domeny aliasowej o tej nazwie; najpierw go usuń",

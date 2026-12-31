@@ -459,7 +459,7 @@
     }
     formModal(row ? t('Edit alias') : t('Add alias to {domain}', { domain }), [
       row ? { name: 'address', label: t('Alias'), readonly: true }
-        : { name: 'local_part', label: t('Alias'), required: true, help: t('@{domain} — use * for a catch-all alias', { domain }), placeholder: 'info' },
+        : { name: 'local_part', label: t('Alias'), required: true, help: t('@{domain}, use * for a catch-all alias', { domain }), placeholder: 'info' },
       { name: 'goto', label: t('To (one address per line)'), type: 'textarea', rows: 5, wide: true, required: true, help: t('A catch-all may forward to a whole domain: @otherdomain.tld') },
       { name: 'description', label: t('Description'), maxlength: 255 },
       { name: 'active', label: t('Active'), type: 'checkbox' },

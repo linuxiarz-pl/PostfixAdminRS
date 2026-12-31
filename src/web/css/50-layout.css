@@ -1,6 +1,6 @@
 /* The interface. `html:root` outranks the theme tokens in 00-tokens.css. */
-html:root{--bg:#17191a;--panel:#17191a;--panel2:#1f2224;--panel3:#26292b;--sidebar:#1c1f20;--line:#303436;--line2:#666d70;--text:#e9ebeb;--muted:#a7adaf;--subtle:#a7adaf;--accent:#3a68c0;--accent2:#a3c0f5;--accentink:#fff;--danger:#f28b82;--warn:#e3b566;--success:#a7adaf;--field:#1c1f20;--selected:#2b2f31;--hover:#1e2122;--shadow:rgba(0,0,0,.4);--bar:#0f1011;--barfield:#25282a;--rule:#666d70;--track:#363b3d;--r:3px;--control:34px;--head:"IBM Plex Sans Condensed","Roboto Condensed","Arial Narrow","Liberation Sans Narrow",ui-sans-serif,system-ui,sans-serif}
-html:root[data-theme=light]{--bg:#fff;--panel:#fff;--panel2:#f4f4f2;--panel3:#ebebe8;--sidebar:#f4f4f2;--line:#dfdfdb;--line2:#83857f;--text:#1c1e1d;--muted:#5b5f5c;--subtle:#5b5f5c;--accent:#2456ad;--accent2:#2456ad;--accentink:#fff;--danger:#b3242f;--warn:#855300;--success:#5b5f5c;--field:#fff;--selected:#e3e3df;--hover:#f7f7f5;--shadow:rgba(0,0,0,.2);--bar:#282b2e;--barfield:#3b3f43;--rule:#83857f;--track:#dcdcd7}
+html:root{--bg:#17191a;--panel:#17191a;--panel2:#1f2224;--panel3:#26292b;--sidebar:#1d1f21;--line:#303436;--line2:#666d70;--text:#e9ebeb;--muted:#a7adaf;--subtle:#a7adaf;--barfill:#5b8def;--barwarn:#e0a63a;--accent:#3a68c0;--accent2:#a3c0f5;--accentink:#fff;--danger:#f28b82;--warn:#e3b566;--success:#a7adaf;--field:#1d1f21;--selected:#2b2f31;--hover:#1e2122;--shadow:rgba(0,0,0,.4);--bar:#0f1011;--barfield:#25282a;--rule:#666d70;--track:#363b3d;--r:3px;--control:34px;--head:"IBM Plex Sans Condensed","Roboto Condensed","Arial Narrow","Liberation Sans Narrow",ui-sans-serif,system-ui,sans-serif}
+html:root[data-theme=light]{--bg:#fff;--panel:#fff;--panel2:#f4f4f2;--panel3:#ebebe8;--sidebar:#f4f4f2;--line:#dfdfdb;--line2:#83857f;--text:#1c1e1d;--muted:#5b5f5c;--subtle:#5b5f5c;--barfill:#2f6bd0;--barwarn:#c98410;--accent:#2456ad;--accent2:#2456ad;--accentink:#fff;--danger:#b3242f;--warn:#855300;--success:#5b5f5c;--field:#fff;--selected:#e3e3df;--hover:#f7f7f5;--shadow:rgba(0,0,0,.2);--bar:#282b2e;--barfield:#3b3f43;--rule:#83857f;--track:#dcdcd7}
 html:root{
   body{font-size:14px}
   .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -57,8 +57,7 @@ html:root{
   tbody th{position:static;font-size:14px;background:none;color:inherit;font-weight:400;letter-spacing:0;text-transform:none;text-align:left}
   .mono{font-size:13px}
   .inactive :is(.c-addr .addr,td:first-child a){color:var(--muted);text-decoration:line-through;text-decoration-thickness:1px}
-  .lead .link:not([data-jump]){margin-right:10px}
-  .lead .link[data-jump]{color:inherit}
+  .lead .link{margin-right:12px}
   .page-head form input{width:220px}
   .panel{margin-bottom:10px}
   .list .at{color:var(--muted);font-weight:400}
@@ -82,7 +81,6 @@ html:root{
   .domain-table td{white-space:nowrap}
   .domain-table :is(th,td){padding-left:6px;padding-right:6px}
   .domain-table td:nth-child(2){max-width:110px;overflow:hidden;text-overflow:ellipsis}
-  .domain-table .progress-track:not(.high){display:none}
   .domain-table .btn.mini{min-height:24px;padding:2px 4px}
 
   .panel{border:0;overflow:visible}
@@ -165,7 +163,7 @@ html:root{
   .list-mb tr{padding-right:150px}
   .list tr:has(.empty-cell){padding-right:0}
   .list td{display:inline;padding:0;margin-right:6px;border:0;color:var(--muted)}
-  .list :is(.at,.c-more,td:empty),.list tr:not(.inactive) .c-active{display:none}
+  .list :is(.at,.c-more,td:empty){display:none}
   .list .c-addr{font-size:15px;color:var(--text)}
   .list td.actions-cell{position:absolute;top:1px;right:0;margin:0}
   .list .actions-cell .action-btn{min-width:35px;min-height:32px}

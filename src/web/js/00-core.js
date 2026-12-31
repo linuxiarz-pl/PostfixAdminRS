@@ -165,6 +165,18 @@
   const ROUTES = [];
   function setRoutes(list) { ROUTES.splice(0, ROUTES.length, ...list); }
 
+  /** Progress bars grow from zero when a page opens. */
+  function fillBars(root) {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const bars = $$('progress.progress-track', root).map(bar => [bar, bar.value]);
+    bars.forEach(([bar]) => { bar.value = 0; });
+    void root.offsetWidth;
+    bars.forEach(([bar, value]) => { bar.value = value; });
+  }
+
+  /** Redraw after a switch has finished moving. */
+  const renderSoon = () => new Promise(done => { setTimeout(done, 200); }).then(render);
+
   async function render() {
     if (!S.me) return;
     S.route = parseHash();
@@ -178,13 +190,22 @@
       navigate('overview', null, true);
       return;
     }
-    content.innerHTML = `<div class="empty">${te('Loading…')}</div>`;
+    // The same address again (after a save or a switch) keeps the page and its scroll position.
+    const same = render.shown === location.hash && render.host === content;
+    const scroll = same ? content.scrollTop : 0;
+    if (!same) content.innerHTML = `<div class="empty">${te('Loading…')}</div>`;
     const token = (render.token = (render.token || 0) + 1);
     try {
       await def.render(S.route.path.slice(1), S.route.query, content);
-      if (token === render.token) content.focus({ preventScroll: true });
+      if (token !== render.token) return;
+      render.shown = location.hash;
+      render.host = content;
+      if (same) content.scrollTop = scroll;
+      else fillBars(content);
+      content.focus({ preventScroll: true });
     } catch (error) {
       if (token !== render.token || error.status === 401) return;
+      render.shown = null;
       content.innerHTML = `<div class="panel"><div class="empty">${esc(t(error.message))}</div></div>`;
     }
   }
@@ -590,7 +611,7 @@
 
   window.UI = {
     S, $, $$, h, api, esc, enc, icon, t, te, showToast, pageHead, table, toggle, pager, formModal, confirmModal,
-    promptModal, textModal, closeModal, loginView, bootAuthed, initLanguage, setLanguage, setRoutes, navigate, href, render,
+    promptModal, textModal, closeModal, loginView, bootAuthed, initLanguage, setLanguage, setRoutes, navigate, href, render, renderSoon,
     randomPassword,
   };
 })();

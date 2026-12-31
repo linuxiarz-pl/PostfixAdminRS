@@ -1,5 +1,13 @@
 # Changelog
 
+## Niewydane
+
+### Interfejs
+- Ciemny motyw jest domyślny. Wybór jasnego motywu przyciskiem jest nadal zapamiętywany.
+- Paski postępu przy limitach domeny, na liście domen i przy zajętości skrzynek: niebieskie, od 55% bursztynowe, od 90% czerwone (progi z `quota_level_med_pct` i `quota_level_high_pct`). Wypełniają się po otwarciu strony.
+- Aktywność i opcje w formularzach mają przełączniki, na telefonie widoczne w każdym wierszu.
+- Po przełączeniu lub zapisie lista zostaje w tym samym miejscu, bez przeskoku na górę.
+
 ## 0.1.4
 
 ### Interfejs

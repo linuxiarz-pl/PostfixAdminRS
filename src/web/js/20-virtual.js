@@ -1,7 +1,7 @@
 /* Virtual list of one domain (alias domains, aliases, mailboxes) and the mailbox user's own page. */
 (() => {
   'use strict';
-  const { S, $, $$, api, esc, enc, icon, t, te, showToast, pageHead, table, toggle, pager, formModal, confirmModal, navigate, href, render } = window.UI;
+  const { S, $, $$, api, esc, enc, icon, t, te, showToast, pageHead, table, toggle, pager, formModal, confirmModal, navigate, href, render, renderSoon } = window.UI;
   const {
     deleteDomain, mailboxForm, aliasForm, forwardingForm, aliasDomainForm, domainForm, domainsCached, invalidateDomains,
     bindRows, btn, statusBadges, motd, fmtDate, mbFromBytes, F, P, D, isGlobal,
@@ -15,8 +15,8 @@
   };
   const bar = (used, limit) => {
     const pct = Math.max(0, Math.min(100, Math.round((used / limit) * 100)));
-    const high = pct >= Number(D('quota_level_high_pct') ?? 90);
-    return `<progress class="progress-track ${high ? 'high' : ''}" max="100" value="${pct}" aria-label="${pct}%"></progress>`;
+    const level = pct >= Number(D('quota_level_high_pct') ?? 90) ? 'high' : (pct >= Number(D('quota_level_med_pct') ?? 55) ? 'medium' : '');
+    return `<progress class="progress-track ${level}" max="100" value="${pct}" aria-label="${pct}%"></progress>`;
   };
 
   // ------------------------------------------------------------------ one domain
@@ -62,17 +62,21 @@
     const go = changes => navigate(['virtual', domain.domain], { q, mp, ap, status, ...changes }, true);
     const quota = F('quota');
 
-    const facts = [ofLimit(t('Mailboxes'), domain.mailbox_count, domain.mailboxes), ofLimit(t('Aliases'), domain.alias_count, domain.aliases)];
-    if (quota && F('domain_quota')) facts.push(ofLimit(t('Allocated'), domain.quota_allocated_mb, domain.quota, size));
+    const meter = (label, used, limit, format, key) => {
+      const body = `<span>${esc(ofLimit(label, used, limit, format))}</span>${Number(limit) > 0 ? bar(used, limit) : ''}`;
+      return key ? `<button class="meter" data-jump="${key}">${body}</button>` : `<span class="meter">${body}</span>`;
+    };
+    const meters = [meter(t('Mailboxes'), domain.mailbox_count, domain.mailboxes, number, 'mb'), meter(t('Aliases'), domain.alias_count, domain.aliases, number, 'alias')];
+    if (quota && F('domain_quota')) meters.push(meter(t('Allocated'), domain.quota_allocated_mb, domain.quota, size));
+    const facts = [];
     if (domain.dns_active != null) facts.push(t(domain.dns_active ? 'DNS is correct' : 'DNS check failed'));
     if (!domain.active) facts.push(t('The domain is disabled'));
     if (domain.backupmx) facts.push(t('Backup MX'));
     const canAddAliasDomain = F('alias_domain') && !aliasDomains.some(row => row.alias_domain === domain.domain);
-    const jump = (key, label) => `<button class="link" data-jump="${key}">${esc(label)}</button>`;
-    const lead = `<p class="lead">${domain.description ? `${esc(domain.description)}. ` : ''}${jump('mb', facts[0])}. ${jump('alias', facts[1])}. ${esc(facts.slice(2).map(item => `${item}.`).join(' '))}
+    const lead = `<div class="lead meters">${meters.join('')}${domain.description ? `<span>${esc(domain.description)}</span>` : ''}${facts.map(item => `<span>${esc(item)}</span>`).join('')}<span class="lead-links">
       ${P('manage_domains') ? `<button class="link" id="domainSettings">${te('Domain settings')}</button>` : ''}
       ${canAddAliasDomain ? `<button class="link" id="addAliasDomain">${te('Add alias domain')}</button>` : ''}
-      ${P('manage_domains') ? `<button class="link danger" id="deleteDomain">${te('Delete domain')}</button>` : ''}</p>`;
+      ${P('manage_domains') ? `<button class="link danger" id="deleteDomain">${te('Delete domain')}</button>` : ''}</span></div>`;
 
     const domainLink = other => (other === domain.domain ? esc(other) : `<a href="${href(['virtual', other])}">${esc(other)}</a>`);
     const aliasDomainTable = !aliasDomains.length ? '' : table(
@@ -132,7 +136,7 @@
     }));
     bindRows(content, aliasDomains, 'data-ad', {
       edit: row => aliasDomainForm(domain.domain, row, domains),
-      active: async row => { await api.post(`/alias-domains/${enc(row.alias_domain)}/active`, { active: !row.active }); render(); },
+      active: async row => { await api.post(`/alias-domains/${enc(row.alias_domain)}/active`, { active: !row.active }); renderSoon(); },
       delete: async row => {
         if (!await confirmModal(t('Delete alias domain'), t('Delete the alias domain {a} → {b}?', { a: row.alias_domain, b: row.target_domain }))) return;
         await api.del(`/alias-domains/${enc(row.alias_domain)}`);
@@ -141,7 +145,7 @@
     });
     bindRows(content, aliases.items, 'data-alias', {
       edit: row => aliasForm(domain.domain, row),
-      active: async row => { await api.post(`/aliases/${enc(row.address)}/active`, { active: !row.active }); render(); },
+      active: async row => { await api.post(`/aliases/${enc(row.address)}/active`, { active: !row.active }); renderSoon(); },
       delete: async row => {
         if (!await confirmModal(t('Delete alias'), t('Delete the alias {a}?', { a: row.address }))) return;
         await api.del(`/aliases/${enc(row.address)}`);
@@ -153,7 +157,7 @@
       edit: row => mailboxForm(domain.domain, row),
       forward: row => forwardingForm(row),
       vacation: row => navigate(['vacation', row.username]),
-      active: async row => { await api.post(`/mailboxes/${enc(row.username)}/active`, { active: !row.active }); render(); },
+      active: async row => { await api.post(`/mailboxes/${enc(row.username)}/active`, { active: !row.active }); renderSoon(); },
       delete: async row => {
         if (!await confirmModal(t('Delete mailbox'), t('Delete the mailbox {m}? Its alias, auto-reply, fetchmail entries and quota data are removed as well. Mail files on the server are only removed by a configured deletion hook.', { m: row.username }))) return;
         await api.del(`/mailboxes/${enc(row.username)}`);

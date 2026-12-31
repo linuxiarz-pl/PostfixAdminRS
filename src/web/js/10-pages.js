@@ -2,7 +2,7 @@
   'use strict';
   const {
     S, $, $$, api, esc, enc, icon, t, te, showToast, pageHead, table, toggle, pager, formModal, confirmModal,
-    promptModal, textModal, navigate, href, render,
+    promptModal, textModal, navigate, href, render, renderSoon,
   } = window.UI;
 
   // ------------------------------------------------------------------ utils
@@ -65,7 +65,9 @@
         if (handler) button.onclick = async event => {
           event.preventDefault();
           event.stopPropagation();
-          try { await handler(row, button); } catch (error) { showToast(error.message, true); }
+          const flip = () => { if (button.matches('.toggle')) { button.classList.toggle('ok'); button.classList.toggle('off'); } };
+          flip();
+          try { await handler(row, button); } catch (error) { flip(); showToast(error.message, true); }
         };
       });
     });
@@ -140,7 +142,7 @@
     $('#addDomain', content)?.addEventListener('click', () => domainForm());
     bindRows(content, shown, 'data-row', {
       edit: row => domainForm(row),
-      active: async row => { await api.post(`/domains/${enc(row.domain)}/active`, { active: !row.active }); invalidateDomains(); render(); },
+      active: async row => { await api.post(`/domains/${enc(row.domain)}/active`, { active: !row.active }); invalidateDomains(); renderSoon(); },
       dns: async row => {
         const result = await api.post(`/domains/${enc(row.domain)}/dns-refresh`);
         showToast(result.active ? t('DNS check passed') : t('DNS check failed'), !result.active);
@@ -332,7 +334,7 @@
     $('#addAdmin', content).onclick = () => adminForm(null, domains);
     bindRows(content, rows, 'data-row', {
       edit: row => adminForm(row, domains),
-      active: async row => { await api.post(`/admins/${enc(row.username)}/active`, { active: !row.active }); render(); },
+      active: async row => { await api.post(`/admins/${enc(row.username)}/active`, { active: !row.active }); renderSoon(); },
       delete: async row => {
         if (!await confirmModal(t('Delete administrator'), t('Delete the administrator {a}?', { a: row.username }))) return;
         await api.del(`/admins/${enc(row.username)}`);

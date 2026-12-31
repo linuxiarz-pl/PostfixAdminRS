@@ -3,8 +3,10 @@
 ## Niewydane
 
 ### Interfejs
-- Zwarty układ: jeden wiersz na adres i na domenę, niższy nagłówek, mniejsze odstępy w formularzach. Na jednej stronie listy mieści się do 100 adresów, a na telefonie cały nagłówek jest w jednym rzędzie.
-- Usunięty widok klasyczny.
+- Wraca układ z menu po lewej i listą wirtualną: osobne tabele domen aliasowych, aliasów i skrzynek, z przyciskami i przełącznikiem aktywności w wierszu oraz datą zmiany.
+- Tabele są zwarte, jeden wiersz na adres i na domenę, bez kart z liczbami. Na jednej stronie listy mieści się do 100 adresów.
+- Telefon: przyciski są w wierszu adresu, nagłówek zajmuje jeden rząd.
+- Usunięty wygląd „Rejestr” i przełącznik wyglądu.
 
 ## 0.1.2
 

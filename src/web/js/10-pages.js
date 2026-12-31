@@ -22,7 +22,7 @@
     const n = Number(value);
     if (n === 0) return t('unlimited');
     if (n < 0) return t('disabled');
-    return `${n} MB`;
+    return n >= 1024 ? `${(n / 1024).toLocaleString(S.language, { maximumFractionDigits: 1 })} GB` : `${n} MB`;
   }
 
   function usage(value, limit, options = {}) {
@@ -35,6 +35,23 @@
     const label = options.label || (unlimited && n >= 0 ? `${value}` : `${value} / ${n < 0 ? t('disabled') : n}`);
     return `<div class="progress-cell" title="${esc(label)}"><div class="progress-meta">${options.icon ? icon(options.icon) : ''}<span>${esc(label)}</span>${!unlimited ? `<strong>${pct}%</strong>` : ''}</div><progress class="progress-track ${unlimited ? 'unlimited' : ''} ${level}" max="100" value="${unlimited ? 100 : pct}"></progress></div>`;
   }
+
+  const STATUS_LABELS = {
+    undeliverable: 'Undeliverable', external: 'External', vacation: 'Vacation', disabled: 'Disabled',
+    expired: 'Password expired', popimap: 'POP/IMAP',
+  };
+  const STATUS_HINTS = {
+    undeliverable: 'At least one local destination does not exist',
+    external: 'Forwards to a domain outside your administration',
+    vacation: 'Auto-reply is active', disabled: 'Mailbox is disabled', expired: 'The mailbox password has expired',
+    popimap: 'Delivered to the mailbox (POP/IMAP)',
+  };
+  const statusBadges = list => (list || []).map(item => {
+    const key = item.startsWith('custom:') ? 'custom' : item;
+    const label = key === 'custom' ? item.slice(7) : t(STATUS_LABELS[key] || item);
+    const cls = { undeliverable: 'warn', external: '', vacation: 'info', disabled: 'off', expired: 'warn', popimap: 'ok' }[key] ?? '';
+    return `<span class="badge ${cls}" title="${te(STATUS_HINTS[key] || '')}">${esc(label)}</span>`;
+  }).join(' ');
 
   const btn = (act, label, iconName, extra = '') => `<button class="btn mini action-btn ${extra}" data-act="${act}" title="${esc(label)}">${icon(iconName)}<span>${esc(label)}</span></button>`;
 
@@ -98,13 +115,13 @@
       table(headers, shown.map((row, index) => {
         const cells = [
           `<td><a class="mono strong" href="${href(['virtual', row.domain])}">${esc(row.domain)}</a></td>`,
-          `<td>${esc(row.description)}</td>`,
+          `<td title="${esc(row.description)}">${esc(row.description)}</td>`,
           `<td>${usage(row.alias_count, row.aliases, { icon: 'forward' })}</td>`,
           `<td>${usage(row.mailbox_count, row.mailboxes, { icon: 'mail' })}</td>`,
         ];
         if (showDomainQuota) {
           const used = row.quota_used_mb ?? row.quota_allocated_mb;
-          cells.push(`<td>${usage(used, row.quota, { icon: 'archive', label: `${used} / ${quotaLabelMb(row.quota)}` })}</td>`);
+          cells.push(`<td>${usage(used, row.quota, { icon: 'archive', label: `${used ? quotaLabelMb(used) : 0} / ${quotaLabelMb(row.quota)}` })}</td>`);
         }
         if (showMax) cells.push(`<td>${esc(quotaLabelMb(row.maxquota))}</td>`);
         if (F('transport')) cells.push(`<td>${esc(row.transport || '')}</td>`);
@@ -199,7 +216,7 @@
     });
   }
 
-  async function mailboxForm(domain, row = null, options = {}) {
+  async function mailboxForm(domain, row = null) {
     const hint = await api.get(`/mailboxes/quota-hint?domain=${enc(domain)}${row ? `&username=${enc(row.username)}` : ''}`);
     const quotaHelp = !hint.quota_enabled ? '' : (hint.allowed_mb > 0
       ? t('Maximum: {n} MB', { n: hint.allowed_mb })
@@ -242,7 +259,7 @@
       if (warnings) showToast(warnings, true);
       if (result.password) return { reveal: { title: t('Mailbox {m} created', { m: result.username }), text: result.password, note: t('Password – copy it now, it will not be shown again.') } };
       return { message: 'Mailbox created' };
-    }, options);
+    });
   }
 
   function forwardingForm(row, own = false) {
@@ -255,7 +272,7 @@
     });
   }
 
-  async function aliasForm(domain, row = null, options = {}) {
+  async function aliasForm(domain, row = null) {
     let stored = '';
     if (!row) {
       try { stored = (await api.get('/preferences')).find(item => item.key === 'alias_goto_default')?.value || ''; } catch { stored = ''; }
@@ -280,7 +297,7 @@
       await api.post('/aliases', { ...body, domain, local_part: data.local_part.trim().toLowerCase(), save_goto_default: data.save_goto_default });
       invalidateDomains();
       return { message: 'Alias created' };
-    }, options);
+    });
   }
 
   // ------------------------------------------------------------------ search
@@ -869,6 +886,7 @@
   const dkimOn = () => F('dkim') || Boolean(S.runtime?.rspamd_dkim?.enabled);
   const defs = [
     ['domains', 'Domains', 'Management', 'folder', () => isAdmin(), domainsPage],
+    ['virtual', 'Virtual list', 'Management', 'mail', () => isAdmin(), (...args) => window.VIRTUAL.virtualPage(...args), () => href(['virtual', S.cache.lastDomain || ''])],
     ['admins', 'Administrators', 'Management', 'user-round', () => P('manage_admins'), adminsPage],
     ['fetchmail', 'Fetchmail', 'Services', 'download', () => isAdmin() && F('fetchmail'), fetchmailPage],
     ['vacation', 'Auto-reply', 'Services', 'calendar-days', () => (isAdmin() ? P('edit_vacation') : P('edit_own_vacation')), vacationPage],
@@ -879,7 +897,7 @@
     ['system', 'System', 'Account', 'package', () => isGlobal(), systemPage],
   ];
   const userDefs = [
-    ['overview', 'My mailbox', 'Mailbox', 'inbox', () => isUser(), (...args) => window.DOMAIN_VIEWS.ownMailbox(...args)],
+    ['overview', 'My mailbox', 'Mailbox', 'inbox', () => isUser(), (...args) => window.VIRTUAL.ownMailbox(...args)],
     ['forwarding', 'Forwarding', 'Mailbox', 'forward', () => isUser() && P('edit_own_forwarding'), forwardingPage],
     ['filters', 'Filters', 'Mailbox', 'filter', () => isUser() && sieveOn(), filtersPage],
   ];
@@ -888,13 +906,12 @@
     routeTable.push({ name, label, group, icon: iconName, visible, render: renderFn, href: hrefFn });
   }
   routeTable.push({ name: 'overview', nav: 'domains', visible: () => isAdmin(), render: domainsPage });
-  routeTable.push({ name: 'virtual', nav: 'domains', index: true, visible: () => isAdmin(), render: (...args) => window.DOMAIN_VIEWS.domainRegister(...args) });
   routeTable.push({ name: 'search', visible: () => isAdmin(), render: searchPage });
   window.UI.setRoutes(routeTable);
 
   // keep a reference for debugging in the console
   window.PAGES = {
     domainsPage, searchPage, deleteDomain, mailboxForm, aliasForm, forwardingForm, aliasDomainForm, domainForm,
-    domainsCached, invalidateDomains, bindRows, btn, motd, lines, fmtDate, mbFromBytes, F, P, D, isAdmin, isUser,
+    domainsCached, invalidateDomains, bindRows, btn, statusBadges, motd, lines, fmtDate, mbFromBytes, F, P, D, isAdmin, isUser,
   };
 })();

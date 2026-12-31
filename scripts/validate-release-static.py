@@ -145,7 +145,7 @@ compatibility_regression_markers = {
     'src/schema.rs': ['PFA_SCHEMA_VERSION', 'integrity_check'],
     'src/routes/fetchmail.rs': ['encode_src_password'],
     'src/web/js/10-pages.js': ['vacationEditor', 'local_part'],
-    'src/web/js/20-register.js': ['technical', 'local_part'],
+    'src/web/js/20-virtual.js': ['technical'],
     'packaging/postfixadmin-rs-rspamd-setup': ['postfixadmin-rspamd', 'systemctl restart postfixadmin-rs rspamd'],
 }
 for relative, markers in compatibility_regression_markers.items():
@@ -160,7 +160,7 @@ domain_ui_regression_markers = {
         'function mailboxForm(',
         'function forwardingForm(',
     ],
-    'src/web/js/20-register.js': ['async function domainRegister(', 'row.catch_all', 'pager(found.length', 'deleteInactive', 'deleteDomain'],
+    'src/web/js/20-virtual.js': ['async function virtualPage(', 'row.catch_all', 'pager(aliases.total', 'pager(mailboxes.total', 'deleteInactive', 'deleteDomain'],
     'src/web/css/20-app.css': ['.workspace-grid{display:grid;grid-template-columns:1fr;'],
     'src/routes/aliases.rs': ['a.goto AS goto_value', 'row_string(row, "goto_value")'],
     'src/db.rs': ['row.try_get::<Vec<u8>, _>(name)', 'String::from_utf8(value)'],
@@ -277,7 +277,7 @@ else:
     if result.returncode:
         fail(f'{sync_script.relative_to(ROOT)}: py_compile failed: {result.stderr.strip()}')
 for marker in ['const isUser = ', 'async function ownMailbox(', 'async function forwardingPage(', "['forwarding', 'Forwarding', 'Mailbox'", 'passwordForm', 'edit_own_name']:
-    if marker not in core_js + '\n' + pages_js + '\n' + (ROOT / 'src/web/js/20-register.js').read_text(encoding='utf-8'):
+    if marker not in core_js + '\n' + pages_js + '\n' + (ROOT / 'src/web/js/20-virtual.js').read_text(encoding='utf-8'):
         fail(f'missing mailbox-user UX marker: {marker}')
 if 'Sesja: HttpOnly' in branding_text or 'Session: HttpOnly' in branding_text or 'SameSite=Strict, Secure w produkcji' in branding_text:
     fail('technical session-security blurb must not remain in the frontend')

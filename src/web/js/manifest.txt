@@ -1,4 +1,4 @@
 00-core.js
 10-pages.js
-20-register.js
+20-virtual.js
 90-boot.js

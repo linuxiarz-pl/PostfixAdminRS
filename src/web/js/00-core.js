@@ -173,7 +173,6 @@
     const content = $('#content');
     if (!content) return;
     $$('#nav [data-route]').forEach(link => link.classList.toggle('active', link.dataset.route === (def?.nav || name)));
-    document.body.classList.toggle('has-index', Boolean(def?.index));
     document.body.classList.remove('nav-open');
     if (!def) {
       navigate('overview', null, true);
@@ -214,9 +213,8 @@
           <button class="btn ghost" id="logoutBtn" title="${te('Sign out')}" aria-label="${te('Sign out')}">${icon('log-out')}</button>
         </div>
       </header>
-      <nav class="nav mainnav" id="nav"></nav>
       <div class="body">
-        <aside class="sidebar"><div id="index"></div></aside>
+        <aside class="sidebar"><nav class="nav" id="nav"></nav></aside>
         <main class="content" id="content" tabindex="-1"></main>
       </div>
     </div>`;
@@ -322,10 +320,7 @@
    * onSubmit(data) may return { message, reveal: { title, text }, keepOpen }.
    */
   function formModal(title, fields, values, onSubmit, options = {}) {
-    // With `options.host` the form opens inside the page instead of a dialog.
-    const closeForm = options.host ? options.onClose : closeModal;
-    title = options.title || title;
-    (options.host || modal).innerHTML = '';
+    modal.innerHTML = '';
     const form = h('form', { class: 'modal-form', novalidate: false });
     form.innerHTML = `<div class="modal-head"><h2>${esc(title)}</h2><button class="btn ghost" type="button" data-close aria-label="${te('Close')}">${icon('x')}</button></div>${options.intro ? `<div class="modal-intro">${options.intro}</div>` : ''}<div class="modal-body"></div><div class="modal-error" hidden></div><div class="modal-foot"><button class="btn" type="button" data-close>${te('Cancel')}</button><button class="btn primary" type="submit">${esc(options.submitLabel || t('Save'))}</button></div>`;
     const body = $('.modal-body', form);
@@ -408,7 +403,7 @@
         body.append(confirmWrap);
       }
     }
-    $$('[data-close]', form).forEach(button => { button.onclick = closeForm; });
+    $$('[data-close]', form).forEach(button => { button.onclick = closeModal; });
     form.onsubmit = async event => {
       event.preventDefault();
       const data = {};
@@ -429,7 +424,7 @@
       try {
         const outcome = await onSubmit(data, form);
         if (outcome?.keepOpen) { submit.disabled = false; return; }
-        closeForm();
+        closeModal();
         if (outcome?.reveal) textModal(outcome.reveal.title, outcome.reveal.text, { copy: true, note: outcome.reveal.note });
         else if (outcome?.message !== null) showToast(outcome?.message || 'Saved');
         if (outcome?.refresh !== false) render();
@@ -439,8 +434,8 @@
         errorBox.hidden = false;
       }
     };
-    (options.host || modal).append(form);
-    if (!options.host) modal.showModal();
+    modal.append(form);
+    modal.showModal();
     const first = $('input:not([readonly]):not([type=checkbox]),textarea,select', form);
     first?.focus();
     if (options.onReady) options.onReady(form);

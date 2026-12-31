@@ -8,7 +8,7 @@ root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).parent))
 import pl_messages as pl  # noqa: E402
 
-src = "".join((root / "src/web/js" / f).read_text() for f in ("00-core.js", "10-pages.js", "20-register.js"))
+src = "".join((root / "src/web/js" / f).read_text() for f in ("00-core.js", "10-pages.js", "20-virtual.js"))
 keys = set(m.group(1).replace("\\'", "'") for m in re.finditer(r"\bte?\(\s*'((?:[^'\\]|\\.)*)'", src))
 for m in re.finditer(r"\['\w+', '([^']+)', '(Management|Services|Account|Mailbox)'", src):
     keys.update(m.groups())

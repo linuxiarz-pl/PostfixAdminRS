@@ -3,6 +3,7 @@
 # (t('...')) and the English API error messages.
 
 UI = {
+    "Virtual list": "Lista wirtualna",
     "Address": "Adres",
     "All its mail goes to": "Cała jej poczta trafia do",
     "All mail goes to {list}. Nothing stays in the mailbox.": "Cała poczta idzie na {list}. W skrzynce nic nie zostaje.",

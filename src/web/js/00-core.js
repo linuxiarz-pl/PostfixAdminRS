@@ -269,6 +269,11 @@
       }
       nav.insertAdjacentHTML('beforeend', `<a href="${def.href ? def.href() : href(def.name)}" data-route="${def.name}">${icon(def.icon)}<span>${te(def.label)}</span></a>`);
     }
+    // On a phone the header has no room for these two, so the menu carries them.
+    nav.append(h('div', { class: 'nav-extra' },
+      h('button', { type: 'button', class: 'btn', onclick: () => $('#lookBtn').click() }, t(isRegister() ? 'Classic view' : 'New view')),
+      h('select', { 'aria-label': t('Language'), onchange: event => setLanguage(event.target.value) })));
+    $('.nav-extra select', nav).innerHTML = languageOptions();
   }
 
   function pageHead(title, description = '', buttons = '') {

@@ -176,8 +176,8 @@
         const cells = [
           `<td><a class="mono strong" href="${href(['virtual', row.domain])}">${esc(row.domain)}</a></td>`,
           `<td>${esc(row.description)}</td>`,
-          `<td>${usage(row.alias_count, row.aliases, { icon: 'forward' })}</td>`,
-          `<td>${usage(row.mailbox_count, row.mailboxes, { icon: 'mail' })}</td>`,
+          `<td data-label="${te('Aliases')}">${usage(row.alias_count, row.aliases, { icon: 'forward' })}</td>`,
+          `<td data-label="${te('Mailboxes')}">${usage(row.mailbox_count, row.mailboxes, { icon: 'mail' })}</td>`,
         ];
         if (showDomainQuota) {
           const used = row.quota_used_mb ?? row.quota_allocated_mb;
@@ -191,7 +191,7 @@
         cells.push(`<td>${toggle(row.active, 'data-act="active"', P('manage_domains'))}</td>`);
         cells.push(`<td class="actions-cell">${P('manage_domains') ? btn('edit', t('Edit'), 'square-pen') + btn('delete', t('Delete'), 'trash', 'danger') : ''}</td>`);
         return `<tr data-row="${index}">${cells.join('')}</tr>`;
-      }), { empty: t('No domains found.') });
+      }), { empty: t('No domains found.'), class: 'domain-table' });
     const filterInput = $('#domainFilter', content);
     filterInput.oninput = () => {
       clearTimeout(filterInput.timer);
